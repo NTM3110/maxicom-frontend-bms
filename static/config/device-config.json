@@ -18,7 +18,8 @@
       "ntp-server",
       "calibration",
       "alerts",
-      "maintenance"
+      "maintenance",
+      "account"
     ]
   },
   "connectivity": {

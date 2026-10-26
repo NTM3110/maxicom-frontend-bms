@@ -96,7 +96,8 @@
 			<button class="metric-arrow" type="button" aria-label="Show previous string data" title="Previous data" onclick={()=>scrollMetrics(-1)}><ChevronLeft size={18}/></button>
 			<div class="metric-scroll" bind:this={metricScroller} tabindex="0" aria-label="Scrollable string measurements">
 				<div class="metric-card primary"><span>String Vol (V)</span><strong>{value(item.telemetry.summary.stringVoltage,2)}</strong></div>
-				<div class="metric-card primary"><span>Midpoint Vol (V)</span><strong>{value(item.telemetry.summary.midpointVoltage,2)}</strong></div>
+				<div class="metric-card primary"><span>Midpoint Left (V)</span><strong>{value(item.telemetry.summary.midpointLeftVoltage,2)}</strong></div>
+				<div class="metric-card primary"><span>Midpoint Right (V)</span><strong>{value(item.telemetry.summary.midpointRightVoltage,2)}</strong></div>
 				<div class="metric-card primary"><span>Current (A)</span><strong>{value(item.telemetry.summary.stringCurrent,2)}</strong></div>
 				<div class="metric-card"><span>Ambient (°C)</span><strong>{value(item.telemetry.summary.ambientTemperature,1)}</strong></div>
 				<div class="metric-card"><span>String SoC (%)</span><strong>{value(item.telemetry.summary.stringSoC,1)}</strong></div>

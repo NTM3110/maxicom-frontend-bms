@@ -24,6 +24,8 @@ export type NavigationItem = {
 	icon: Component;
 };
 
+export const accountItem: NavigationItem = { id: 'account', label: 'Account', icon: UserRound };
+
 export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 	{
 		label: 'MONITORING & OPERATIONS',
@@ -60,9 +62,8 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 		items: [
 			{ id: 'ntp-server', label: 'NTP Server', icon: Clock3 },
 			{ id: 'alerts', label: 'Alerts', icon: MailWarning },
-			{ id: 'maintenance', label: 'Maintenance', icon: Wrench }
+			{ id: 'maintenance', label: 'Maintenance', icon: Wrench },
+			accountItem
 		]
 	}
 ];
-
-export const accountItem: NavigationItem = { id: 'account', label: 'Account', icon: UserRound };

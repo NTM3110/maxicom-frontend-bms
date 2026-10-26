@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { Eye, EyeOff, LoaderCircle } from '@lucide/svelte';
 	import type { DeviceConfig } from '$lib/device-config';
-	import { signInApp, type AppUser } from '$lib/services/app-auth';
+	import { signInApplication } from '$lib/services/application-login';
+	import type { AppUser } from '$lib/services/app-auth';
 
-	let { config, onAuthenticated }: {
+	let { config, onAuthenticated, reason = '' }: {
 		config: DeviceConfig | null;
-		onAuthenticated: (user: AppUser, password: string) => void;
+		onAuthenticated: (user: AppUser) => void;
+		reason?: string;
 	} = $props();
 
 	let username = $state('admin');
@@ -23,8 +25,9 @@
 		}
 		submitting = true;
 		try {
-			const user = await signInApp(username, password, config);
-			onAuthenticated(user, password);
+			const user = await signInApplication(username, password, config);
+			password = '';
+			onAuthenticated(user);
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : 'Unable to sign in.';
 		} finally {
@@ -40,6 +43,7 @@
 		<div class="form-side">
 			<img class="logo" src="/brand/maxicom-logo.png" alt="MAXiCom" />
 			<form onsubmit={submit}>
+				{#if reason}<p class="error" role="status">{reason}</p>{/if}
 				<label>
 					<span>Username</span>
 					<input bind:value={username} autocomplete="username" spellcheck="false" />

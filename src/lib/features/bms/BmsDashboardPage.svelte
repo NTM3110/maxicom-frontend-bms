@@ -15,15 +15,17 @@
 	let calibrateOpen=$state(false),creatingCalibration=$state(false),calibrationCreateError=$state(''),calibrationStringIndex=$state(0);
 	let calibrationType=$state<Extract<CalibrationEventType,'INITIAL_BASELINE'|'MONTHLY_INSPECTION'>>('INITIAL_BASELINE');
 	let currentDirection=$state<DischargeCurrentDirection>('NEGATIVE');
+	let mounted=false;
 	let loadPromise:Promise<void>|null=null;
 	let alarmStrings=$derived(items.filter(item=>statusFor(item)==='alarm').length);
 	let offlineStrings=$derived(items.filter(item=>statusFor(item)==='offline').length);
 	let unknownAlarmStrings=$derived(items.filter(item=>statusFor(item)==='unknown').length);
 	let selectedOpenCalibration=$derived(activeCalibrations.find(event=>stringIndexFor(event)===calibrationStringIndex)??null);
 
-	onMount(()=>{void loadSite();void load();const timer=setInterval(()=>{void loadSite();void load(false)},15000);return()=>clearInterval(timer)});
-	async function loadSite(){if(!hasBmsSession()){site=emptyBmsSiteProfile();return}try{const result=await getBmsAssetSite();site={...emptyBmsSiteProfile(),...(result.profile??{})}}catch{site=emptyBmsSiteProfile()}}
+	onMount(()=>{mounted=true;void loadSite();void load();const timer=setInterval(()=>{void loadSite();void load(false)},15000);return()=>{mounted=false;clearInterval(timer)}});
+	async function loadSite(){if(!mounted)return;if(!hasBmsSession()){site=emptyBmsSiteProfile();return}try{const result=await getBmsAssetSite();if(!mounted||!hasBmsSession())return;site={...emptyBmsSiteProfile(),...(result.profile??{})}}catch{site=emptyBmsSiteProfile()}}
 	function load(showActivity=true):Promise<void>{
+		if(!mounted||!hasBmsSession())return Promise.resolve();
 		if(loadPromise)return loadPromise;
 		loadPromise=runLoad(showActivity).finally(()=>{loadPromise=null});
 		return loadPromise;
@@ -31,8 +33,8 @@
 	async function runLoad(showActivity:boolean){
 		if(!hasBmsSession()){items=[];alarmsByString={};activeCalibrations=[];error='Connecting to the BMS platform…';return}
 		if(showActivity)loading=true;
-		try{const data=await getBmsDashboardSnapshot();const[alarmResults,eventLists,dischargeConfig]=await Promise.all([Promise.allSettled(data.map(item=>listOpenBmsMonitoringAlarms(item.config.id))),Promise.all(data.map(item=>listCalibrationEvents(item.config.stringIndex).catch(()=>[]))),getDischargeConfig().catch(()=>null)]);const nextAlarms:Record<string,BmsAlarmOccurrence[]|null>={};alarmResults.forEach((result,index)=>{const key=data[index].config.id;nextAlarms[key]=result.status==='fulfilled'?result.value:null});alarmsByString=nextAlarms;alarmError=alarmResults.some(result=>result.status==='rejected')?'Alarm occurrences could not be loaded for some strings. Their alarm status is unavailable.':'';items=data;if(dischargeConfig)currentDirection=dischargeConfig.dischargeCurrentDirection;const open=eventLists.flat().filter(event=>['DRAFT','ACTIVE','BLOCKED','REVALIDATION_REQUIRED'].includes(event.status));const unique=[...new Map(open.map(event=>[event.calibrationEventId,event])).values()];activeCalibrations=(await Promise.all(unique.map(event=>getCalibrationEvent(event.calibrationEventId).catch(()=>null)))).filter((event):event is CalibrationEventDetail=>event!==null);error=''}
-		catch(cause){error=cause instanceof Error?cause.message:'Unable to load the BMS dashboard.'}
+		try{const data=await getBmsDashboardSnapshot();if(!mounted||!hasBmsSession())return;const[alarmResults,eventLists,dischargeConfig]=await Promise.all([Promise.allSettled(data.map(item=>listOpenBmsMonitoringAlarms(item.config.id))),Promise.all(data.map(item=>listCalibrationEvents(item.config.stringIndex).catch(()=>[]))),getDischargeConfig().catch(()=>null)]);if(!mounted||!hasBmsSession())return;const nextAlarms:Record<string,BmsAlarmOccurrence[]|null>={};alarmResults.forEach((result,index)=>{const key=data[index].config.id;nextAlarms[key]=result.status==='fulfilled'?result.value:null});alarmsByString=nextAlarms;alarmError=alarmResults.some(result=>result.status==='rejected')?'Alarm occurrences could not be loaded for some strings. Their alarm status is unavailable.':'';items=data;if(dischargeConfig)currentDirection=dischargeConfig.dischargeCurrentDirection;const open=eventLists.flat().filter(event=>['DRAFT','ACTIVE','BLOCKED','REVALIDATION_REQUIRED'].includes(event.status));const unique=[...new Map(open.map(event=>[event.calibrationEventId,event])).values()];activeCalibrations=(await Promise.all(unique.map(event=>getCalibrationEvent(event.calibrationEventId).catch(()=>null)))).filter((event):event is CalibrationEventDetail=>event!==null);error=''}
+		catch(cause){if(mounted)error=cause instanceof Error?cause.message:'Unable to load the BMS dashboard.'}
 		finally{loading=false}
 	}
 	function display(value:string){return value.trim()||'Not set'}
@@ -66,7 +68,7 @@
 	<div class="site-card">
 		<span class="site-icon"><Home size={20}/></span>
 		<div class="site-facts"><div><span>Owner</span><strong>{display(site.owner)}</strong></div><div><span>Operational team</span><strong>{display(site.operationalTeam)}</strong></div><div><span>Substation</span><strong>{display(site.substation)}</strong></div></div>
-		<div class="fleet-summary"><span><strong>{items.length}</strong> strings</span><span class:has-alarm={alarmStrings>0}><strong>{alarmError?'—':alarmStrings}</strong> alarm</span><span class:has-offline={offlineStrings>0}><strong>{offlineStrings}</strong> offline</span>{#if unknownAlarmStrings}<span><strong>{unknownAlarmStrings}</strong> alarm status unknown</span>{/if}</div>
+		<div class="fleet-summary"><span><strong>{error&&!items.length?'—':items.length}</strong> strings</span><span class:has-alarm={alarmStrings>0}><strong>{alarmError?'—':alarmStrings}</strong> alarm</span><span class:has-offline={offlineStrings>0}><strong>{error&&!items.length?'—':offlineStrings}</strong> offline</span>{#if unknownAlarmStrings}<span><strong>{unknownAlarmStrings}</strong> alarm status unknown</span>{/if}</div>
 		<button class="calibrate" type="button" disabled={!items.length} onclick={openCalibrate}><Activity size={17}/>Calibrate</button>
 		<button class:loading class="refresh" aria-label="Refresh dashboard" disabled={loading} onclick={()=>load()}><RefreshCw size={18}/></button>
 	</div>
@@ -77,6 +79,8 @@
 		<div class="loading-card"><i></i><strong>Loading live string data…</strong></div>
 	{:else if items.length}
 		<div class="string-grid">{#each items as item (item.config.id)}{@const calibration=calibrationFor(item)}<BmsLiveStringPanel {item} {calibration} alarmOccurrences={alarmsByString[item.config.id]??null} onOpenCalibration={()=>onOpenCalibration(item.config.stringIndex,calibration?.calibrationEventId??0)}/>{/each}</div>
+	{:else if error}
+		<div class="empty-card"><strong>String data is unavailable</strong><span>Retry when the connection is available.</span></div>
 	{:else}
 		<div class="empty-card"><strong>No battery strings configured</strong><span>Add a string in Battery Strings to begin monitoring.</span></div>
 	{/if}

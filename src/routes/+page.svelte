@@ -1,8 +1,7 @@
 <script lang="ts">
-	import { Bell, ChevronDown, LogOut, Menu, RefreshCw, UserRound } from '@lucide/svelte';
+	import { Bell, ChevronDown, Clock3, LogOut, Menu, RefreshCw, UserRound } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import AppSidebar from '$lib/components/AppSidebar.svelte';
-	import BmsConnection from '$lib/components/BmsConnection.svelte';
 	import LoginPage from '$lib/components/LoginPage.svelte';
 	import BatteryStringsPage from '$lib/features/bms/BatteryStringsPage.svelte';
 	import BmsDashboardPage from '$lib/features/bms/BmsDashboardPage.svelte';
@@ -23,26 +22,86 @@
 	import { getDefaultItem, getNavigationForConfig, loadDeviceConfig, type DeviceConfig } from '$lib/device-config';
 	import { accountItem, navigationGroups, type NavigationItem } from '$lib/navigation';
 	import { currentAppUser, signOutApp, type AppUser } from '$lib/services/app-auth';
-	import { authenticateBms, logoutBms } from '$lib/services/bms-api';
+	import { BMS_SESSION_EXPIRED_MESSAGE, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, logoutBms } from '$lib/services/bms-api';
 
 	let sidebarCollapsed = $state(false);
 	let compactViewport = $state(false);
 	let activeItem = $state<NavigationItem>(navigationGroups[0].items[0]);
 	let deviceConfig = $state<DeviceConfig | null>(null);
 	let bmsSessionRevision = $state(0);
+	let loginReason = $state('');
 	let authReady = $state(false);
 	let currentUser = $state<AppUser | null>(null);
 	let userMenuOpen = $state(false);
 	let calibrationStringIndex = $state(0);
 	let calibrationEventId = $state(0);
+	let applianceTime = $state('');
 	let visibleGroups = $derived(deviceConfig ? getNavigationForConfig(deviceConfig) : navigationGroups);
 	let effectiveSidebarCollapsed = $derived(sidebarCollapsed || compactViewport);
 
+	type DeviceTimeAnchor = { instant: number; sampledAt: number; offsetMinutes: number };
+
+	function anchoredDeviceTime(value: string): DeviceTimeAnchor | null {
+		const instant = Date.parse(value);
+		const match = /(Z|[+-]\d{2}:\d{2})$/.exec(value);
+		if (!Number.isFinite(instant) || !match) return null;
+		if (match[1] === 'Z') return { instant, sampledAt: Date.now(), offsetMinutes: 0 };
+		const sign = match[1][0] === '-' ? -1 : 1;
+		const offsetMinutes = sign * (Number(match[1].slice(1, 3)) * 60 + Number(match[1].slice(4, 6)));
+		return { instant, sampledAt: Date.now(), offsetMinutes };
+	}
+
+	function formatDeviceTime(anchor: DeviceTimeAnchor) {
+		const date = new Date(anchor.instant + (Date.now() - anchor.sampledAt) + anchor.offsetMinutes * 60_000);
+		const part = (value: number) => String(value).padStart(2, '0');
+		return `${date.getUTCFullYear()}-${part(date.getUTCMonth() + 1)}-${part(date.getUTCDate())} ${part(date.getUTCHours())}:${part(date.getUTCMinutes())}:${part(date.getUTCSeconds())}`;
+	}
+
+	$effect(() => {
+		bmsSessionRevision;
+		if (!currentUser || deviceConfig?.device.product === 'rts') {
+			applianceTime = '';
+			return;
+		}
+
+		let active = true;
+		let anchor: DeviceTimeAnchor | null = null;
+		const refresh = async () => {
+			try {
+				const status = await getBmsTimeStatus();
+				const next = status.currentTime ? anchoredDeviceTime(status.currentTime) : null;
+				if (!active) return;
+				anchor = next;
+				applianceTime = next ? formatDeviceTime(next) : '';
+			} catch {
+				if (active) applianceTime = '';
+			}
+		};
+
+		void refresh();
+		const tick = setInterval(() => {
+			if (anchor) applianceTime = formatDeviceTime(anchor);
+		}, 1000);
+		const resync = setInterval(() => void refresh(), 60_000);
+		return () => {
+			active = false;
+			clearInterval(tick);
+			clearInterval(resync);
+		};
+	});
+
 	onMount(() => {
+		const unsubscribe = onBmsSessionExpired(() => {
+			if (deviceConfig?.device.product === 'rts') return;
+			loginReason = BMS_SESSION_EXPIRED_MESSAGE;
+			currentUser = null;
+			userMenuOpen = false;
+		});
 		void loadDeviceConfig().then((config) => {
 			deviceConfig = config;
 			activeItem = getDefaultItem(config);
 			currentUser = currentAppUser();
+			if (currentUser && config.device.product !== 'rts' && !hasBmsSession()) expireBmsSession(null);
 			authReady = true;
 		});
 
@@ -50,7 +109,7 @@
 		const updateViewportMode = () => compactViewport = media.matches;
 		updateViewportMode();
 		media.addEventListener('change', updateViewportMode);
-		return () => media.removeEventListener('change', updateViewportMode);
+		return () => { unsubscribe(); media.removeEventListener('change', updateViewportMode); };
 	});
 
 	function selectItem(item: NavigationItem) {
@@ -65,14 +124,11 @@
 		if (item) activeItem = item;
 	}
 
-	function handleAuthenticated(user: AppUser, password: string) {
-		currentUser = user;
-		if (deviceConfig?.device.product !== 'rts') {
-			void authenticateBms(user.username, password)
-				.then(() => bmsSessionRevision += 1)
-				.catch(() => undefined);
-		}
-	}
+	function handleAuthenticated(user: AppUser) {
+        loginReason = '';
+        currentUser = user;
+        bmsSessionRevision += 1;
+    }
 
 	function handleSignOut() {
 		userMenuOpen = false;
@@ -97,10 +153,10 @@
 {#if !authReady}
 	<div class="auth-loading"><img src="/brand/maxicom-logo.png" alt="MAXiCom" /><span></span></div>
 {:else if !currentUser}
-	<LoginPage config={deviceConfig} onAuthenticated={handleAuthenticated} />
+	<LoginPage reason={loginReason} config={deviceConfig} onAuthenticated={handleAuthenticated} />
 {:else}
 <div class:sidebar-collapsed={effectiveSidebarCollapsed} class="application-shell">
-	<AppSidebar collapsed={effectiveSidebarCollapsed} activeItem={activeItem.id} groups={visibleGroups} onSelect={selectItem} onSignOut={handleSignOut} />
+	<AppSidebar collapsed={effectiveSidebarCollapsed} activeItem={activeItem.id} groups={visibleGroups} onSelect={selectItem} />
 
 	<section class="workspace">
 		<header class="topbar">
@@ -114,7 +170,7 @@
 				<p>{deviceConfig?.device.subtitle ?? 'MAXiCom energy management platform'}</p>
 			</div>
 			<div class="topbar-actions">
-				<BmsConnection product={deviceConfig?.device.product} sessionRevision={bmsSessionRevision} onSessionChange={() => bmsSessionRevision += 1} />
+				{#if applianceTime}<span class="device-clock"><Clock3 size={16} aria-hidden="true" />Device {applianceTime}</span>{/if}
 				<button class="notification-button" type="button" aria-label="Notifications"><Bell size={20} strokeWidth={2} aria-hidden="true" /></button>
 				<div class="user-menu-wrap">
 					<button class="user-menu-trigger" type="button" onclick={(event) => { event.stopPropagation(); userMenuOpen = !userMenuOpen; }} aria-haspopup="menu" aria-expanded={userMenuOpen}>
@@ -194,16 +250,18 @@
 	:global(body) { color: #18233a; background: #f5f7fc; font-family: "Neue Haas Grotesk Text Pro", "Neue Haas Grotesk Display Pro", "Helvetica Neue", Arial, sans-serif; font-synthesis: none; font-weight:400; letter-spacing:0; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; text-rendering:optimizeLegibility; }
 	button { font: inherit; }
 	.auth-loading{display:grid;min-height:100vh;place-content:center;justify-items:center;gap:22px;background:#f5f7fc}.auth-loading img{width:190px;max-height:38px;object-fit:contain}.auth-loading span{width:26px;height:26px;border:2px solid #dbe4f4;border-top-color:#1749ad;border-radius:50%;animation:auth-spin .8s linear infinite}@keyframes auth-spin{to{transform:rotate(360deg)}}
-	.application-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; background: #f5f7fc; transition: grid-template-columns .24s ease; }
+	/* Anchor the authenticated shell to the viewport; each tab owns its scrolling. */
+	.application-shell { position: fixed; inset: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: 100%; height: 100dvh; min-height: 0; overflow: hidden; background: #f5f7fc; transition: grid-template-columns .24s ease; }
 	.application-shell.sidebar-collapsed { grid-template-columns: 62px minmax(0, 1fr); }
-	.workspace { display: flex; flex-direction: column; min-width: 0; }
-	.topbar { display: flex; align-items: center; gap: 15px; height: 66px; padding: 0 24px; color: #fff; background: linear-gradient(100deg, #092f91 0%, #082a83 100%); box-shadow: 0 2px 10px rgba(7, 38, 119, .22); }
+	.workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+	.topbar { position: relative; z-index: 10; display: flex; flex: 0 0 66px; align-items: center; gap: 15px; height: 66px; padding: 0 24px; color: #fff; background: linear-gradient(100deg, #092f91 0%, #082a83 100%); box-shadow: 0 2px 10px rgba(7, 38, 119, .22); }
 	.menu-toggle, .notification-button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 8px; color: white; background: rgba(255,255,255,.1); cursor: pointer; }
 	.menu-toggle:hover, .notification-button:hover { background: rgba(255,255,255,.18); }
 	.page-heading { line-height: 1.12; }
 	.page-heading h1 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
 	.page-heading p { margin: 4px 0 0; color: #c1d1ff; font-size: 13px; }
 	.topbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+	.device-clock { display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 11px; border:1px solid rgba(255,255,255,.17); border-radius:8px; color:#fff; background:rgba(255,255,255,.09); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 	.user-menu-wrap { position: relative; }
 	.user-menu-trigger { display:flex;align-items:center;gap:9px;min-height:42px;padding:4px 5px;border:0;border-radius:8px;color:#fff;background:transparent;cursor:pointer;text-align:left; }
 	.user-menu-trigger:hover,.user-menu-trigger[aria-expanded="true"] { background:rgba(255,255,255,.1); }
@@ -216,7 +274,7 @@
 	.user-menu-heading div { display:grid;gap:4px; }.user-menu-heading strong{font-size:14px;font-weight:500}.user-menu-heading small{color:#8994a6;font-size:12px}
 	.user-menu>button { display:flex;align-items:center;gap:9px;width:100%;height:38px;padding:0 10px;border:0;border-radius:7px;color:#526079;background:transparent;cursor:pointer;font:inherit;font-size:14px;text-align:left; }
 	.user-menu>button:hover { color:#1749ad;background:#f2f5fb; }.user-menu>button.menu-sign-out{color:#c9362c}.user-menu>button.menu-sign-out:hover{color:#b42318;background:#fff1f0}
-	.content { flex: 1; padding: 30px; }
+	.content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 30px; }
 	.content-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }.content-toolbar h2 { margin: 0; color: #172b4d; font-size: 24px; font-weight: 600; line-height: 1.2; }.content-toolbar p { margin: 5px 0 0; color: #718096; font-size: 16px; }
 	.refresh-button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid #cbd8f5; border-radius: 8px; color: #1749ad; background: #fff; cursor: pointer; font-size: 15px; font-weight: 500; }.refresh-button:hover { background: #f2f6ff; }
 	.empty-content { display: grid; min-height: calc(100vh - 187px); place-content: center; border: 1px dashed #d7e0f1; border-radius: 14px; color: #7b879a; background: rgba(255,255,255,.42); text-align: center; }.empty-content span { color: #263858; font-size: 19px; font-weight: 600; }.empty-content p { margin: 8px 0 0; font-size: 16px; }
@@ -260,7 +318,8 @@
 	/* Icons on solid primary actions must keep enough contrast against the blue surface. */
 	.content :global(button.primary svg),
 	.content :global(button.primary-button svg) { color: #fff !important; stroke: #fff; }
-	@media (max-width: 620px) { .application-shell, .application-shell.sidebar-collapsed { grid-template-columns: 62px minmax(0, 1fr); }.user-menu-trigger .user-details, .user-menu-trigger :global(.user-chevron) { display: none; }.topbar { height: 60px; padding: 0 16px; }.page-heading h1 { font-size: 19px; }.page-heading p { display: none; }.content { padding: 20px; }.content-toolbar h2 { font-size: 22px; }.content-toolbar p { font-size: 15px; }.refresh-button { padding: 0 11px; }.empty-content { min-height: calc(100vh - 157px); } }
+	@media (max-width: 760px) { .device-clock { display:none; } }
+	@media (max-width: 620px) { .application-shell, .application-shell.sidebar-collapsed { grid-template-columns: 62px minmax(0, 1fr); }.user-menu-trigger .user-details, .user-menu-trigger :global(.user-chevron) { display: none; }.topbar { flex-basis: 60px; height: 60px; padding: 0 16px; }.page-heading h1 { font-size: 19px; }.page-heading p { display: none; }.content { padding: 20px; }.content-toolbar h2 { font-size: 22px; }.content-toolbar p { font-size: 15px; }.refresh-button { padding: 0 11px; }.empty-content { min-height: calc(100vh - 157px); } }
 	@media (max-width: 520px) { .content { padding: 16px; } }
 	@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 </style>
