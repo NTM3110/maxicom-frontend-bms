@@ -1,3 +1,5 @@
+> **Cập nhật 29/10/2026:** Đây là tài liệu đề xuất đời cũ. User đã chốt ngừng mọi thao tác ghi `bms.tools.discharge.*`; chỉ giữ `list`, `samples`, `curve`, `getConfig` để đọc lịch sử. Luồng hiện hành dùng `bms.calibration.*` và cấu hình chiều dòng của từng string. Không triển khai các method `bms.baseline.*` bên dưới hoặc tạo/link discharge event cũ theo mô tả lịch sử này. Thiết kế hiện hành: `.trellis/tasks/10-20-bms-alarm-trigger-configuration/` tại workspace cha.
+
 # Baseline Calibration API contract
 
 This contract supports the **Baseline Calibration** workflow in the frontend.  It is intentionally separate from the existing `bms.tools.discharge.*` endpoints: a discharge event records the discharge calculation, while a baseline calibration is the complete, auditable commissioning procedure around it.

@@ -74,7 +74,7 @@
 				anchor = next;
 				applianceTime = next ? formatDeviceTime(next) : '';
 			} catch {
-				if (active) applianceTime = '';
+				if (active) { anchor = null; applianceTime = ''; }
 			}
 		};
 
@@ -170,10 +170,10 @@
 				<p>{deviceConfig?.device.subtitle ?? 'MAXiCom energy management platform'}</p>
 			</div>
 			<div class="topbar-actions">
-				{#if applianceTime}<span class="device-clock"><Clock3 size={16} aria-hidden="true" />Device {applianceTime}</span>{/if}
+				{#if deviceConfig?.device.product!=='rts'}<span class="device-clock" title={applianceTime?'Appliance date and time':'Appliance time is unavailable; retrying automatically'}><Clock3 size={16} aria-hidden="true" />{applianceTime || 'Time unavailable'}</span>{/if}
 				<button class="notification-button" type="button" aria-label="Notifications"><Bell size={20} strokeWidth={2} aria-hidden="true" /></button>
 				<div class="user-menu-wrap">
-					<button class="user-menu-trigger" type="button" onclick={(event) => { event.stopPropagation(); userMenuOpen = !userMenuOpen; }} aria-haspopup="menu" aria-expanded={userMenuOpen}>
+					<button class="user-menu-trigger" type="button" onclick={(event) => { event.stopPropagation(); userMenuOpen = !userMenuOpen; }} aria-label={`${currentUser.username} ${currentUser.role}`} aria-haspopup="menu" aria-expanded={userMenuOpen}>
 						<span class="user-avatar" aria-hidden="true">{currentUser.username.slice(0, 2).toUpperCase()}</span>
 						<span class="user-details"><strong>{currentUser.username}</strong><small>{currentUser.role}</small></span>
 						<ChevronDown class={userMenuOpen ? 'user-chevron open' : 'user-chevron'} size={16} aria-hidden="true" />
@@ -255,12 +255,13 @@
 	.application-shell.sidebar-collapsed { grid-template-columns: 62px minmax(0, 1fr); }
 	.workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 	.topbar { position: relative; z-index: 10; display: flex; flex: 0 0 66px; align-items: center; gap: 15px; height: 66px; padding: 0 24px; color: #fff; background: linear-gradient(100deg, #092f91 0%, #082a83 100%); box-shadow: 0 2px 10px rgba(7, 38, 119, .22); }
-	.menu-toggle, .notification-button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 8px; color: white; background: rgba(255,255,255,.1); cursor: pointer; }
+	.menu-toggle, .notification-button { display: grid; flex-shrink: 0; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 8px; color: white; background: rgba(255,255,255,.1); cursor: pointer; }
 	.menu-toggle:hover, .notification-button:hover { background: rgba(255,255,255,.18); }
-	.page-heading { line-height: 1.12; }
+	.page-heading { flex: 1 1 0; min-width: 0; line-height: 1.12; }
+	.page-heading h1, .page-heading p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.page-heading h1 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
 	.page-heading p { margin: 4px 0 0; color: #c1d1ff; font-size: 13px; }
-	.topbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+	.topbar-actions { display: flex; flex-shrink: 0; align-items: center; gap: 10px; margin-left: auto; }
 	.device-clock { display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 11px; border:1px solid rgba(255,255,255,.17); border-radius:8px; color:#fff; background:rgba(255,255,255,.09); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 	.user-menu-wrap { position: relative; }
 	.user-menu-trigger { display:flex;align-items:center;gap:9px;min-height:42px;padding:4px 5px;border:0;border-radius:8px;color:#fff;background:transparent;cursor:pointer;text-align:left; }
@@ -318,8 +319,8 @@
 	/* Icons on solid primary actions must keep enough contrast against the blue surface. */
 	.content :global(button.primary svg),
 	.content :global(button.primary-button svg) { color: #fff !important; stroke: #fff; }
-	@media (max-width: 760px) { .device-clock { display:none; } }
+	@media (max-width: 900px) { .topbar { gap: 10px; padding: 0 16px; }.page-heading p, .user-menu-trigger .user-details, .user-menu-trigger :global(.user-chevron) { display: none; }.device-clock { gap:5px; padding:0 7px; font-size:12px; } }
 	@media (max-width: 620px) { .application-shell, .application-shell.sidebar-collapsed { grid-template-columns: 62px minmax(0, 1fr); }.user-menu-trigger .user-details, .user-menu-trigger :global(.user-chevron) { display: none; }.topbar { flex-basis: 60px; height: 60px; padding: 0 16px; }.page-heading h1 { font-size: 19px; }.page-heading p { display: none; }.content { padding: 20px; }.content-toolbar h2 { font-size: 22px; }.content-toolbar p { font-size: 15px; }.refresh-button { padding: 0 11px; }.empty-content { min-height: calc(100vh - 157px); } }
-	@media (max-width: 520px) { .content { padding: 16px; } }
+	@media (max-width: 520px) { .content { padding: 16px; }.topbar{height:auto;flex-basis:auto;min-height:60px;flex-wrap:wrap;padding:10px 16px;gap:8px}.topbar-actions{width:100%;justify-content:flex-end}.device-clock{margin-right:auto} }
 	@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 </style>

@@ -52,9 +52,43 @@ export function initialBaselineProcess(adapter: InitialBaselineRealAdapter, type
 export function finalProcessSample(adapter: InitialBaselineRealAdapter, type: string) {
 	const process = initialBaselineProcess(adapter, type);
 	if (!process || process.state !== 'COMPLETED') return null;
-	return adapter.samples.filter((sample) => sample.calibrationProcessId === process.calibrationProcessId
+	return adapter.samples.filter((sample) => sample.calibrationEventId === adapter.event.calibrationEventId
+		&& sample.calibrationStageId === process.calibrationStageId
+		&& sample.calibrationProcessId === process.calibrationProcessId
 		&& sample.processAttemptNumber === process.attemptNumber && sample.persistenceReason === 'FINAL_SNAPSHOT')
 		.sort((left, right) => left.sampleId - right.sampleId).at(-1) ?? null;
+}
+
+/** Live values are previews for the current running process, never historical evidence. */
+export function currentProcessTelemetry(adapter: InitialBaselineRealAdapter, type: string, now = Date.now()) {
+	const process = initialBaselineProcess(adapter, type);
+	const telemetry = adapter.telemetry;
+	if (!process || !['ACTIVE', 'BLOCKED'].includes(process.state)
+		|| adapter.event.status !== 'ACTIVE' || adapter.event.currentStageId !== process.calibrationStageId
+		|| !telemetry || adapter.event.configuration.stringKey !== `str${telemetry.stringIndex}`
+		|| !telemetry.active || !telemetry.calculation.calculatorAvailable || telemetry.calculation.snapshotStale) return null;
+	const timestamp = telemetry.calculation.snapshotTimestamp;
+	const freshnessSeconds = adapter.event.configuration.snapshotFreshnessSeconds;
+	const startedAt = process.startedAt ? Date.parse(process.startedAt) : NaN;
+	if (timestamp === null || !Number.isFinite(timestamp) || !Number.isFinite(startedAt) || timestamp < startedAt
+		|| typeof freshnessSeconds !== 'number' || !Number.isFinite(freshnessSeconds) || freshnessSeconds <= 0
+		|| now - timestamp > freshnessSeconds * 1000 || timestamp > now) return null;
+	return telemetry;
+}
+
+export function processMeasurementNumber(adapter: InitialBaselineRealAdapter, type: string,
+	key: 'stringVoltageV' | 'domainCurrentA' | 'averageCellTemperatureC', now = Date.now()): number | null {
+	const process = initialBaselineProcess(adapter, type);
+	if (process?.state === 'COMPLETED') {
+		const value = finalProcessSample(adapter, type)?.[key];
+		return typeof value === 'number' && Number.isFinite(value) ? value : null;
+	}
+	const telemetry = currentProcessTelemetry(adapter, type, now);
+	if (!telemetry) return null;
+	const value = key === 'stringVoltageV' ? telemetry.summary.stringVoltage
+		: key === 'domainCurrentA' ? telemetry.summary.stringCurrent : telemetry.summary.avgTemperature;
+	if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+	return key === 'domainCurrentA' && adapter.event.configuration.currentDirection === 'NEGATIVE' ? -value : value;
 }
 
 export type InitialBaselineCooldownTemperature = {
@@ -64,14 +98,14 @@ export type InitialBaselineCooldownTemperature = {
 };
 
 /**
- * Stage 3 is a live thermal check. Prefer the current BmsStringSnapshot over a
- * persisted process sample, because the latter is written only when the worker
- * completes the cool-down process and otherwise cannot describe the cells now.
+ * Running cool-down uses fresh telemetry from the same string. Completed
+ * cool-down uses its own final evidence, including ambient and cell values.
  */
-export function initialBaselineCooldownTemperature(adapter: InitialBaselineRealAdapter): InitialBaselineCooldownTemperature {
+export function initialBaselineCooldownTemperature(adapter: InitialBaselineRealAdapter, now = Date.now()): InitialBaselineCooldownTemperature {
 	const finite = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? value : null;
-	const liveAmbientTemperatureC = finite(adapter.telemetry?.summary.ambientTemperature);
-	const liveCellTemperatures = adapter.telemetry?.cells.map((cell) => finite(cell.temperature)).filter((value): value is number => value !== null) ?? [];
+	const telemetry = currentProcessTelemetry(adapter, 'COOL_DOWN_TO_AMBIENT', now);
+	const liveAmbientTemperatureC = finite(telemetry?.summary.ambientTemperature);
+	const liveCellTemperatures = telemetry?.cells.filter((cell) => cell.quality === 'FRESH').map((cell) => finite(cell.temperature)).filter((value): value is number => value !== null) ?? [];
 	const finalSample = finalProcessSample(adapter, 'COOL_DOWN_TO_AMBIENT');
 	const ambientTemperatureC = liveAmbientTemperatureC ?? finite(finalSample?.ambientTemperatureC);
 	const sampleCellTemperatures = finalSample?.cells.map((cell) => finite(cell.temperatureC)).filter((value): value is number => value !== null) ?? [];

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { sameCalibrationCurve } from '$lib/services/calibration-curve';
 	import { AlertTriangle, BatteryCharging, CheckCircle2, ClipboardList, Play, RefreshCw, ShieldAlert } from '@lucide/svelte';
 	import CalibrationEventManagement from './CalibrationEventManagement.svelte';
 	import CalibrationEventReport from './CalibrationEventReport.svelte';
@@ -18,7 +19,6 @@
 		createCalibrationEvent,
 		executeCalibrationStageAction,
 		getCalibrationEvent,
-		getDischargeConfig,
 		getBmsStringTelemetry,
 		listBmsStrings,
 		listCalibrationEvents,
@@ -43,7 +43,6 @@
 
 	let strings = $state<BatteryString[]>([]);
 	let selectedStringIndex = $state(0);
-	let currentDirection = $state<DischargeCurrentDirection>('NEGATIVE');
 	let events = $state<CalibrationEventSummary[]>([]);
 	let selectedEventId = $state(0);
 	let event = $state<CalibrationEventDetail | null>(null);
@@ -77,12 +76,15 @@
 	let initialBaselineTicket = $state<InitialBaselineDemoTicket | null>(null);
 	let selectedCreateType = $state<'INITIAL_BASELINE' | 'MONTHLY_INSPECTION'>('MONTHLY_INSPECTION');
 	let selectedString = $derived(strings.find((item) => item.stringIndex === selectedStringIndex) ?? null);
+	let currentDirection = $derived<DischargeCurrentDirection>(selectedString?.dischargeCurrentDirection ?? 'POSITIVE');
 	let currentStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === event?.currentStageId) ?? null);
 	let viewedStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === viewedStageId) ?? currentStage);
 	let continueAction = $derived(event?.allowedActions.find((action) => action.actionCode === 'COMPLETE_STAGE') ?? null);
 	let viewingCurrentStage = $derived(!!viewedStage && viewedStage.calibrationStageId === event?.currentStageId);
 	let stageIsMutable = $derived(viewingCurrentStage && !event?.closedAt && !!viewedStage
 		&& !['NOT_STARTED', 'COMPLETED', 'SKIPPED', 'FAILED'].includes(viewedStage.state));
+	let canAbortCurrentEvent = $derived(viewingCurrentStage && !!event && !event.closedAt
+		&& event.allowedActions.some((action) => action.actionCode === 'ABORT_EVENT'));
 	let canRedoViewedStage = $derived(!!event && !!viewedStage && !!currentStage && !event.closedAt
 		&& ['ACTIVE', 'BLOCKED', 'REVALIDATION_REQUIRED'].includes(event.status)
 		&& viewedStage.state === 'COMPLETED' && viewedStage.order < currentStage.order);
@@ -126,9 +128,7 @@
 		loading = true;
 		error = '';
 		try {
-			const [availableStrings, config] = await Promise.all([listBmsStrings(), getDischargeConfig()]);
-			strings = availableStrings;
-			currentDirection = config.dischargeCurrentDirection;
+			strings = await listBmsStrings();
 			selectedStringIndex = strings.some((item) => item.stringIndex === initialStringIndex) ? initialStringIndex : (strings[0]?.stringIndex ?? 0);
 			initialBaselineTicket = selectedStringIndex ? loadInitialBaselineDemoTicket(selectedStringIndex) : null;
 			if (selectedStringIndex) await loadLatest(initialEventId);
@@ -207,8 +207,7 @@
 	function applyEvent(detail: CalibrationEventDetail, resetViewedStage = false, syncReadback = true) {
 		const previousCurrentStageId = event?.currentStageId ?? null;
 		const wasViewingCurrentStage = viewedStageId === null || viewedStageId === previousCurrentStageId;
-		const previousCurveVersionId = event?.referenceCurve?.curveVersionId ?? null;
-		const curveVersionId = detail.referenceCurve?.curveVersionId ?? null;
+		const previousCurve = event?.referenceCurve;
 		event = detail;
 		selectedEventId = detail.calibrationEventId;
 		const existing = events.findIndex((item) => item.calibrationEventId === detail.calibrationEventId);
@@ -219,7 +218,7 @@
 		} else if (pendingDangerAction) {
 			pendingDangerAction = detail.allowedActions.find((action) => action.actionCode === pendingDangerAction?.actionCode) ?? null;
 		}
-		if (detail.eventType === 'INITIAL_BASELINE' && curveVersionId !== previousCurveVersionId) {
+		if (detail.eventType === 'INITIAL_BASELINE' && !sameCalibrationCurve(detail.referenceCurve, previousCurve)) {
 			initialBaselineCurvePointPage = null;
 			if (detail.referenceCurve) void loadRealInitialBaselineCurvePoints(1, 0, 50);
 		}
@@ -279,15 +278,15 @@
 	async function loadRealInitialBaselineCurvePoints(cellIndex: number, offset: number, limit: number) {
 		if (!event?.referenceCurve || event.eventType !== 'INITIAL_BASELINE') return;
 		const eventId = event.calibrationEventId;
-		const curveVersionId = event.referenceCurve.curveVersionId;
+		const curve = event.referenceCurve;
 		const requestId = ++initialBaselineCurveRequestId;
 		initialBaselineCurvePointsLoading = true;
 		error = '';
 		try {
-			const page = await loadCalibrationCurvePoints({ calibrationEventId: eventId, curveVersionId,
+			const page = await loadCalibrationCurvePoints({ calibrationEventId: eventId, calibrationProcessId: curve.calibrationProcessId, processAttemptNumber: curve.processAttemptNumber,
 				cellIndex, offset, limit });
 			if (requestId === initialBaselineCurveRequestId && event?.calibrationEventId === eventId
-				&& event.referenceCurve?.curveVersionId === curveVersionId) {
+				&& sameCalibrationCurve(event.referenceCurve, curve)) {
 				initialBaselineCurvePointPage = page;
 			}
 		} catch (cause) {
@@ -931,12 +930,17 @@
 			&& (!action.requiresAcknowledgement || action.acknowledgementItems.every((item) => acknowledgedItems.includes(item)));
 	}
 
+	function actionInMutableScope(action: CalibrationAllowedAction) {
+		// Aborting closes the event even when its current stage has already failed.
+		return stageIsMutable || (canAbortCurrentEvent && action.actionCode === 'ABORT_EVENT');
+	}
+
 	function toggleAcknowledgement(item: string, checked: boolean) {
 		acknowledgedItems = checked ? [...new Set([...acknowledgedItems, item])] : acknowledgedItems.filter((value) => value !== item);
 	}
 
 	async function executeAction(action: CalibrationAllowedAction) {
-		if (!event || !currentStage || !stageIsMutable || mutating || !actionReady(action)) return;
+		if (!event || !currentStage || !actionInMutableScope(action) || mutating || !actionReady(action)) return;
 		mutating = true;
 		error = '';
 		notice = '';
@@ -957,7 +961,7 @@
 	}
 
 	function requestAction(action: CalibrationAllowedAction) {
-		if (!actionReady(action)) return;
+		if (mutating || !actionInMutableScope(action) || !actionReady(action)) return;
 		if (action.intent === 'DANGER') {
 			pendingDangerAction = action;
 			return;
@@ -1125,7 +1129,7 @@
 					{/each}
 				</div>
 
-				{#if stageIsMutable}
+				{#if stageIsMutable || canAbortCurrentEvent}
 					{#if event.allowedActions.some((action) => action.requiresReason)}<label class="reason">Reason<input disabled={mutating} bind:value={actionReason} placeholder="Required for fail or abort" /></label>{/if}
 					<div class="action-notes">
 						{#each event.allowedActions as action}
@@ -1160,7 +1164,7 @@
 			</section>
 			<footer class="wizard-footer">
 				<div><button class="secondary" disabled={viewedStage.order === 0} onclick={viewPreviousStage}>Back</button>{#if !viewingCurrentStage && event.currentStageId}<button class="secondary" onclick={viewCurrentStage}>Return to current stage</button>{/if}<button class="secondary" disabled={loading || mutating} onclick={reloadEvent}><RefreshCw size={16} />Reload</button></div>
-				<div>{#each event.allowedActions.filter((action) => action.actionCode !== 'COMPLETE_STAGE') as action}<button class:danger-text={action.intent === 'DANGER'} class="secondary" disabled={!stageIsMutable || mutating || !actionReady(action)} title={action.disabledReason ?? undefined} onclick={() => requestAction(action)}>{action.label}</button>{/each}<button class="primary next" disabled={!stageIsMutable || mutating || !continueAction || !actionReady(continueAction)} onclick={() => continueAction && executeAction(continueAction)}>{viewedStage.type === 'COMPLETION' ? 'Save' : 'Continue'}</button></div>
+				<div>{#each event.allowedActions.filter((action) => action.actionCode !== 'COMPLETE_STAGE') as action}<button class:danger-text={action.intent === 'DANGER'} class="secondary" disabled={!actionInMutableScope(action) || mutating || !actionReady(action)} title={action.disabledReason ?? undefined} onclick={() => requestAction(action)}>{action.label}</button>{/each}<button class="primary next" disabled={!stageIsMutable || mutating || !continueAction || !actionReady(continueAction)} onclick={() => continueAction && executeAction(continueAction)}>{viewedStage.type === 'COMPLETION' ? 'Save' : 'Continue'}</button></div>
 			</footer>
 		{/if}
 	{/if}

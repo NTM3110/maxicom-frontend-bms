@@ -1,4 +1,7 @@
 <script lang="ts">
+	import BmsVoltageBand from './BmsVoltageBand.svelte';
+	import { eventVoltageMode, eventVoltageTolerance } from '$lib/services/voltage-range';
+	import { sameCalibrationCurve } from '$lib/services/calibration-curve';
 	import { ChevronDown } from '@lucide/svelte';
 	import {
 		loadCalibrationCurvePoints,
@@ -46,13 +49,29 @@
 		.filter((state) => Number.isInteger(state.cellIndex) && state.cellIndex > 0)
 		.sort((left, right) => left.cellIndex - right.cellIndex));
 	let evidence = $derived([...(history?.evidence ?? [])].sort((left, right) => left.evidenceId - right.evidenceId));
-	let transitions = $derived([...(history?.transitions ?? [])].sort((left, right) => left.transitionOrder - right.transitionOrder));
+	let transitions = $derived([...(history?.transitions ?? [])].sort((left, right) =>
+		left.resultingEventVersion - right.resultingEventVersion
+		|| left.transitionOrder - right.transitionOrder || left.transitionId - right.transitionId));
+	let curvePageMatchesSelection = $derived(!!curvePage && sameCalibrationCurve(curvePage.referenceCurve, event.referenceCurve));
 
 	$effect(() => {
 		if (!orderedSamples.length) {
 			selectedSampleId = null;
 		} else if (selectedSampleId === null || !orderedSamples.some((sample) => sample.sampleId === selectedSampleId)) {
 			selectedSampleId = orderedSamples[0].sampleId;
+		}
+	});
+
+	$effect(() => {
+		if (curvePage && !curvePageMatchesSelection) {
+			// Completed requests also belong to a particular business result and
+			// selection. A different event or re-selection cannot reuse old points.
+			curveRequest += 1;
+			curvePage = null;
+			curveLoading = false;
+			curveError = '';
+			selectedCurveCell = 1;
+			if (event.referenceCurve) void loadCurveCell(1);
 		}
 	});
 
@@ -123,15 +142,17 @@
 		curveLoading = true;
 		curveError = '';
 		const request = ++curveRequest;
+		const curve = event.referenceCurve;
 		try {
 			const loaded = await loadCalibrationCurvePoints({
 				calibrationEventId: event.calibrationEventId,
-				curveVersionId: event.referenceCurve.curveVersionId,
+				calibrationProcessId: curve.calibrationProcessId,
+				processAttemptNumber: curve.processAttemptNumber,
 				cellIndex,
 				offset: 0,
 				limit: 2000
 			});
-			if (request === curveRequest) curvePage = loaded;
+			if (request === curveRequest && sameCalibrationCurve(event.referenceCurve, curve)) curvePage = loaded;
 		} catch (cause) {
 			if (request === curveRequest) curveError = cause instanceof Error ? cause.message : 'Unable to load persisted curve points.';
 		} finally {
@@ -145,6 +166,7 @@
 	<div class="configuration-groups">
 		<section>
 			<h5>Charging</h5>
+            <div class="voltage-bands"><BmsVoltageBand showEffective={false} label="Boost" center={configurationNumber('boostVoltagePerCell') ?? NaN} tolerance={eventVoltageTolerance(event.configuration, 'boost')} cellCount={event.configuration.cellCount ?? 0} unavailable={eventVoltageMode(event.configuration) === 'UNAVAILABLE'} /><BmsVoltageBand showEffective={false} label="Float" center={configurationNumber('floatVoltagePerCell') ?? NaN} tolerance={eventVoltageTolerance(event.configuration, 'float')} cellCount={event.configuration.cellCount ?? 0} legacyTolerance={configurationNumber('floatVoltageToleranceV')} unavailable={eventVoltageMode(event.configuration) === 'UNAVAILABLE'} /></div>
 			<div class="metric-grid configuration-grid">
 				<div><span>Charge current limit</span><strong>{formatNumber(configurationNumber('chargeCurrentLimitA'), 'A', 1)}</strong></div>
 				<div class="paired-card"><span>Temperature compensation</span><strong><b>Float</b>{formatNumber(configurationNumber('floatTemperatureCoefficientMvPerCellC'), 'mV/°C/cell', 1)}</strong><strong><b>Boost</b>{formatNumber(configurationNumber('boostTemperatureCoefficientMvPerCellC'), 'mV/°C/cell', 1)}</strong></div>
@@ -154,7 +176,7 @@
 			<h5>Float stabilization</h5>
 			<div class="metric-grid configuration-grid">
 				<div><span>Stable duration</span><strong>{formatNumber(configurationNumber('floatStableDurationMinutes'), 'min', 0)}</strong></div>
-				<div><span>Voltage tolerance</span><strong>{formatNumber(configurationNumber('floatVoltageToleranceV'), 'V', 2)}</strong></div>
+				{#if eventVoltageMode(event.configuration) !== 'RANGE'}<div><span>Legacy Float tolerance</span><strong>{formatNumber(configurationNumber('floatVoltageToleranceV'), 'V/string', 2)}</strong></div>{/if}
 				<div class="paired-card"><span>Float current range</span><strong><b>Minimum</b>{formatNumber(configurationNumber('floatCurrentMinA'), 'A', 2)}</strong><strong><b>Maximum</b>{formatNumber(configurationNumber('floatCurrentMaxA'), 'A', 2)}</strong></div>
 			</div>
 		</section>
@@ -178,7 +200,7 @@
 		<div><span>Safe usable capacity</span><strong>{formatNumber(event.referenceCurve?.stringSafeUsableCapacityAh ?? dischargeRuntime?.stringSafeUsableCapacityAh, 'Ah')}</strong></div>
 		<div><span>All-cells endpoint</span><strong>{formatNumber(event.referenceCurve?.allCellsEndpointAh ?? dischargeRuntime?.allCellsEndpointAh, 'Ah')}</strong></div>
 		<div><span>Cells at cut-off</span><strong>{dischargeRuntime?.crossedCellCount ?? 0} / {dischargeRuntime?.configuredCellCount ?? event.configuration.cellCount ?? '—'}</strong></div>
-		<div><span>Reference Vcurve</span><strong>{event.referenceCurve ? `Version #${event.referenceCurve.curveVersionId} · ${event.referenceCurve.pointCount} points` : 'Not published'}</strong></div>
+		<div><span>Reference Vcurve</span><strong>{event.referenceCurve ? `${event.referenceCurve.pointCount} points` : 'Not published'}</strong></div>
 	</div>
 </section>
 
@@ -241,7 +263,7 @@
 </details>
 
 <details class="report-section collapsible" ontoggle={(toggleEvent) => { if (toggleEvent.currentTarget.open && event.referenceCurve && !curvePage && !curveLoading) void loadCurveCell(selectedCurveCell); }}>
-	<summary><span><b>Published reference Vcurve</b><small>{event.referenceCurve ? `${event.referenceCurve.pointCount} points · version #${event.referenceCurve.curveVersionId}` : 'Not published'} · click to expand</small></span><span class="summary-icon"><ChevronDown size={18} /></span></summary>
+	<summary><span><b>Published reference Vcurve</b><small>{event.referenceCurve ? `${event.referenceCurve.pointCount} points` : 'Not published'} · click to expand</small></span><span class="summary-icon"><ChevronDown size={18} /></span></summary>
 	<div class="details-body">
 		{#if event.referenceCurve}
 			<div class="metric-grid">
@@ -250,13 +272,12 @@
 				<div><span>All-cells endpoint</span><strong>{formatNumber(event.referenceCurve.allCellsEndpointAh, 'Ah')}</strong></div>
 				<div><span>Published at</span><strong>{formatCalibrationTime(event.referenceCurve.publishedAt)}</strong></div>
 				<div><span>Cells / points</span><strong>{event.referenceCurve.cellCount} / {event.referenceCurve.pointCount}</strong></div>
-				<div><span>Schema / active baseline</span><strong>{event.referenceCurve.curveSchemaVersion} / {event.referenceCurve.activeBaseline ? 'Yes' : 'No'}</strong></div>
-				<div class="wide"><span>Content hash</span><strong>{event.referenceCurve.contentHash}</strong></div>
+				<div><span>Active baseline</span><strong>{event.referenceCurve.activeBaseline ? 'Yes' : 'No'}</strong></div>
 			</div>
 			<label class="sample-picker curve-picker">Cell<select value={selectedCurveCell} onchange={(event) => void loadCurveCell(Number(event.currentTarget.value))}>{#each Array.from({ length: event.referenceCurve.cellCount }, (_, index) => index + 1) as cellIndex}<option value={cellIndex}>Cell #{cellIndex}</option>{/each}</select></label>
 			{#if curveLoading}<p class="empty">Loading persisted curve points…</p>
 			{:else if curveError}<p class="error">{curveError}</p>
-			{:else if curvePage}
+			{:else if curvePage && curvePageMatchesSelection}
 				<div class="table-wrap"><table><thead><tr><th>Point</th><th>Rated DoD</th><th>Actual DoD</th><th>Discharged</th><th>Voltage</th><th>Temperature</th><th>Resistance</th><th>SoC</th><th>SoH</th><th>String / average voltage</th><th>Quality</th></tr></thead><tbody>
 					{#each curvePage.points as point}<tr><td>{point.pointOrder + 1}</td><td>{formatNumber(point.milestonePercent, '%', 2)}</td><td>{formatNumber(point.normalizedActualDodPercent, '%', 4)}</td><td>{formatNumber(point.dischargedAh, 'Ah')}</td><td>{formatNumber(point.cellVoltageV, 'V')}</td><td>{formatNumber(point.cellTemperatureC, '°C', 1)}</td><td>{formatNumber(point.cellResistanceUohm, 'µΩ', 0)}</td><td>{formatNumber(point.cellSocPct, '%', 2)}</td><td>{formatNumber(point.cellSohPct, '%', 2)}</td><td>{formatNumber(point.stringVoltageV, 'V')} / {formatNumber(point.averageVoltageV, 'V')}</td><td>{point.quality}</td></tr>{/each}
 				</tbody></table></div>
@@ -280,8 +301,9 @@
 </details>
 
 <style>
+	.voltage-bands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}@media(max-width:650px){.voltage-bands{grid-template-columns:1fr}}
 	.report-section{min-width:0;padding:18px;border:1px solid #e0e7f1;border-radius:12px;background:#fff;box-shadow:0 7px 22px rgba(35,54,89,.04)}
-	.report-section h4{margin:0 0 13px;color:#30415d;font-size:15px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.metric-grid>div{display:grid;gap:5px;padding:10px;border:1px solid #edf1f6;border-radius:8px;background:#f9fbfe}.metric-grid span{color:#718096;font-size:11px}.metric-grid strong{color:#2e415e;font-size:13px;font-weight:600;overflow-wrap:anywhere}.configuration-groups{display:grid;gap:16px}.configuration-groups>section{display:grid;gap:9px}.configuration-groups h5{margin:0;color:#52647e;font-size:12px;font-weight:700}.configuration-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.paired-card{grid-template-columns:1fr 1fr}.paired-card>span{grid-column:1/-1}.paired-card strong{display:grid;gap:3px}.paired-card strong b{color:#7a8799;font-size:10px;font-weight:500}.result-grid>div{min-height:62px}.wide{grid-column:span 2}.table-wrap{max-width:100%;overflow-x:auto}table{width:100%;min-width:900px;border-collapse:collapse;font-size:12px}th,td{padding:10px 9px;border-bottom:1px solid #e8edf4;text-align:left;vertical-align:top}th{color:#667893;background:#f8fafd;font-size:11px;font-weight:700}td{color:#3d4f69;overflow-wrap:anywhere}td strong,td span{display:block}td span{margin-top:3px;color:#718096;font-size:11px}.collapsible{padding:0;overflow:hidden}.collapsible summary{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:17px 18px;color:#30415d;cursor:pointer;list-style:none}.collapsible summary::-webkit-details-marker{display:none}.collapsible summary>span:first-child{display:grid;gap:4px}.collapsible summary b{font-size:15px}.collapsible summary small{color:#718096;font-size:11px;font-weight:400}.summary-icon{display:grid;flex:none;transition:transform .18s ease}.collapsible[open] .summary-icon{transform:rotate(180deg)}.collapsible[open] summary{border-bottom:1px solid #e8edf4}.details-body{display:grid;gap:15px;padding:18px}.sample-picker{display:grid;gap:6px;color:#536078;font-size:12px}.sample-picker select{width:100%;min-height:39px;padding:0 10px;border:1px solid #d7dfeb;border-radius:7px;color:#30415d;background:#fff;font:inherit}.curve-picker{max-width:260px}.sample-metrics{margin-top:2px}.cell-table{max-height:540px;border:1px solid #e4eaf2;border-radius:8px}.cell-table thead{position:sticky;top:0;z-index:1}.empty,.error{margin:0;color:#718096;font-size:12px}.error{color:#b42318}.json{max-width:420px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;white-space:normal;word-break:break-word}
+	.report-section h4{margin:0 0 13px;color:#30415d;font-size:15px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.metric-grid>div{display:grid;gap:5px;padding:10px;border:1px solid #edf1f6;border-radius:8px;background:#f9fbfe}.metric-grid span{color:#718096;font-size:11px}.metric-grid strong{color:#2e415e;font-size:13px;font-weight:600;overflow-wrap:anywhere}.configuration-groups{display:grid;gap:16px}.configuration-groups>section{display:grid;gap:9px}.configuration-groups h5{margin:0;color:#52647e;font-size:12px;font-weight:700}.configuration-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.paired-card{grid-template-columns:1fr 1fr}.paired-card>span{grid-column:1/-1}.paired-card strong{display:grid;gap:3px}.paired-card strong b{color:#7a8799;font-size:10px;font-weight:500}.result-grid>div{min-height:62px}.table-wrap{max-width:100%;overflow-x:auto}table{width:100%;min-width:900px;border-collapse:collapse;font-size:12px}th,td{padding:10px 9px;border-bottom:1px solid #e8edf4;text-align:left;vertical-align:top}th{color:#667893;background:#f8fafd;font-size:11px;font-weight:700}td{color:#3d4f69;overflow-wrap:anywhere}td strong,td span{display:block}td span{margin-top:3px;color:#718096;font-size:11px}.collapsible{padding:0;overflow:hidden}.collapsible summary{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:17px 18px;color:#30415d;cursor:pointer;list-style:none}.collapsible summary::-webkit-details-marker{display:none}.collapsible summary>span:first-child{display:grid;gap:4px}.collapsible summary b{font-size:15px}.collapsible summary small{color:#718096;font-size:11px;font-weight:400}.summary-icon{display:grid;flex:none;transition:transform .18s ease}.collapsible[open] .summary-icon{transform:rotate(180deg)}.collapsible[open] summary{border-bottom:1px solid #e8edf4}.details-body{display:grid;gap:15px;padding:18px}.sample-picker{display:grid;gap:6px;color:#536078;font-size:12px}.sample-picker select{width:100%;min-height:39px;padding:0 10px;border:1px solid #d7dfeb;border-radius:7px;color:#30415d;background:#fff;font:inherit}.curve-picker{max-width:260px}.sample-metrics{margin-top:2px}.cell-table{max-height:540px;border:1px solid #e4eaf2;border-radius:8px}.cell-table thead{position:sticky;top:0;z-index:1}.empty,.error{margin:0;color:#718096;font-size:12px}.error{color:#b42318}.json{max-width:420px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;white-space:normal;word-break:break-word}
 	@media(max-width:900px){.metric-grid,.configuration-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-	@media(max-width:620px){.report-section{padding:15px}.collapsible{padding:0}.collapsible summary,.details-body{padding:15px}.metric-grid{grid-template-columns:1fr}.wide{grid-column:auto}}
+	@media(max-width:620px){.report-section{padding:15px}.collapsible{padding:0}.collapsible summary,.details-body{padding:15px}.metric-grid{grid-template-columns:1fr}}
 </style>

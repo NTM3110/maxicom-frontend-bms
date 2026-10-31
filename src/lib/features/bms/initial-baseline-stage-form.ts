@@ -21,6 +21,9 @@ export type InitialBaselineStageFiveModel = {
 	cellCount: number;
 	boostVoltagePerCell: number;
 	floatVoltagePerCell: number;
+	voltagePolicyMode: 'RANGE' | 'LEGACY' | 'UNAVAILABLE';
+	boostVoltageTolerancePerCellV: number | null;
+	floatVoltageTolerancePerCellV: number | null;
 	boostVoltage: number;
 	floatVoltage: number;
 	currentLimit: number;
