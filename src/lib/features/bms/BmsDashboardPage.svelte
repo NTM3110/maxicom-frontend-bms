@@ -2,11 +2,12 @@
 	import { Activity, Home, Play, RefreshCw, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import BmsLiveStringPanel from './BmsLiveStringPanel.svelte';
+	import { countFleetActiveAlarms } from '$lib/services/bms-alarm-summary';
 	import { createCalibrationEvent, getBmsDashboardSnapshot, getCalibrationEvent, hasBmsSession, listCalibrationEvents, listOpenBmsMonitoringAlarms, startCalibrationEvent, type BmsAlarmOccurrence, type BmsDashboardItem, type CalibrationEventDetail, type CalibrationEventType, type DischargeCurrentDirection } from '$lib/services/bms-api';
 	import { emptyBmsSiteProfile, type BmsSiteProfile } from '$lib/services/bms-asset-profile';
 	import { getBmsAssetSite } from '$lib/services/bms-api';
 
-	let { onOpenCalibration = (_stringIndex:number,_eventId=0) => undefined }: { onOpenCalibration?: (stringIndex:number,eventId?:number) => void } = $props();
+	let { onOpenCalibration = (_stringIndex:number,_eventId=0) => undefined, onOpenAlerts = (_stringKey:string) => undefined }: { onOpenCalibration?: (stringIndex:number,eventId?:number) => void; onOpenAlerts?: (stringKey:string) => void } = $props();
 	let site=$state<BmsSiteProfile>(emptyBmsSiteProfile());
 	let items=$state<BmsDashboardItem[]>([]),loading=$state(false),error=$state('');
 	let alarmsByString=$state<Record<string,BmsAlarmOccurrence[]|null>>({});
@@ -18,13 +19,14 @@
 	let activeCalibrations=$state<CalibrationEventDetail[]>([]);
 	let calibrateOpen=$state(false),creatingCalibration=$state(false),calibrationCreateError=$state(''),calibrationStringIndex=$state(0);
 	let calibrationType=$state<Extract<CalibrationEventType,'INITIAL_BASELINE'|'MONTHLY_INSPECTION'>>('INITIAL_BASELINE');
-	let currentDirection=$derived<DischargeCurrentDirection>(items.find(item=>item.config.stringIndex===calibrationStringIndex)?.config.dischargeCurrentDirection??'POSITIVE');
+	let selectedCalibrationString = $derived(items.find(item => item.config.stringIndex === calibrationStringIndex));
+	let currentDirection = $derived<DischargeCurrentDirection>(selectedCalibrationString?.config.dischargeCurrentDirection ?? 'POSITIVE');
 	let mounted=false;
 	let loadPromise:Promise<void>|null=null;
-	let alarmStrings=$derived(items.filter(item=>statusFor(item)==='alarm').length);
+	let activeAlarmCount=$derived(countFleetActiveAlarms(items.map(item=>item.config.id),alarmsByString));
 	let offlineStrings=$derived(items.filter(item=>statusFor(item)==='offline').length);
 	let unknownAlarmStrings=$derived(items.filter(item=>statusFor(item)==='unknown').length);
-	let selectedOpenCalibration=$derived(activeCalibrations.find(event=>stringIndexFor(event)===calibrationStringIndex)??null);
+	let selectedOpenCalibration = $derived(selectedCalibrationString ? calibrationFor(selectedCalibrationString) : null);
 
 	onMount(()=>{mounted=true;void loadSite();void load();const timer=setInterval(()=>{void loadSite();void load(false)},15000);return()=>{mounted=false;clearInterval(timer)}});
 	async function loadSite(){if(!mounted)return;if(!hasBmsSession()){site=emptyBmsSiteProfile();return}try{const result=await getBmsAssetSite();if(!mounted||!hasBmsSession())return;site={...emptyBmsSiteProfile(),...(result.profile??{})}}catch{site=emptyBmsSiteProfile()}}
@@ -34,34 +36,111 @@
 		loadPromise=runLoad(showActivity).finally(()=>{loadPromise=null});
 		return loadPromise;
 	}
-	async function runLoad(showActivity:boolean){
-		if(!hasBmsSession()){items=[];alarmsByString={};activeCalibrations=[];error='Connecting to the BMS platform…';return}
-		if(showActivity)loading=true;
-		try{const data=await getBmsDashboardSnapshot();if(!mounted||!hasBmsSession())return;const[alarmResults,eventLists]=await Promise.all([Promise.allSettled(data.map(item=>listOpenBmsMonitoringAlarms(item.config.id))),Promise.all(data.map(item=>listCalibrationEvents(item.config.stringIndex).catch(()=>[])))]);if(!mounted||!hasBmsSession())return;const nextAlarms:Record<string,BmsAlarmOccurrence[]|null>={};alarmResults.forEach((result,index)=>{const key=data[index].config.id;nextAlarms[key]=result.status==='fulfilled'?result.value:null});alarmsByString=nextAlarms;alarmError=alarmResults.some(result=>result.status==='rejected')?'Alarm occurrences could not be loaded for some strings. Their alarm status is unavailable.':'';items=data;const open=eventLists.flat().filter(event=>['DRAFT','ACTIVE','BLOCKED','REVALIDATION_REQUIRED'].includes(event.status));const unique=[...new Map(open.map(event=>[event.calibrationEventId,event])).values()];activeCalibrations=(await Promise.all(unique.map(event=>getCalibrationEvent(event.calibrationEventId).catch(()=>null)))).filter((event):event is CalibrationEventDetail=>event!==null);error=''}
-		catch(cause){if(mounted)error=cause instanceof Error?cause.message:'Unable to load the BMS dashboard.'}
-		finally{loading=false}
+	async function runLoad(showActivity: boolean) {
+		if (!hasBmsSession()) {
+			items = [];
+			alarmsByString = {};
+			activeCalibrations = [];
+			error = 'Connecting to the BMS platform…';
+			return;
+		}
+		if (showActivity) loading = true;
+		try {
+			const data = await getBmsDashboardSnapshot();
+			if (!mounted || !hasBmsSession()) return;
+			const [alarmResults, eventLists] = await Promise.all([
+				Promise.allSettled(data.map(item => listOpenBmsMonitoringAlarms(item.config.id))),
+				Promise.all(data.map(item => listCalibrationEvents(item.config.stringIndex).catch(() => [])))
+			]);
+			if (!mounted || !hasBmsSession()) return;
+			const nextAlarms: Record<string, BmsAlarmOccurrence[] | null> = {};
+			alarmResults.forEach((result, index) => {
+				nextAlarms[data[index].config.id] = result.status === 'fulfilled' ? result.value : null;
+			});
+			alarmsByString = nextAlarms;
+			alarmError = alarmResults.some(result => result.status === 'rejected')
+				? 'Alarm occurrences could not be loaded for some strings. Their alarm status is unavailable.'
+				: '';
+			items = data;
+
+			const listedStringKeys = new Map<number, Set<string>>();
+			eventLists.forEach((events, index) => {
+				for (const event of events) {
+					if (!isOpenCalibration(event)) continue;
+					const stringKeys = listedStringKeys.get(event.calibrationEventId) ?? new Set<string>();
+					stringKeys.add(data[index].config.id);
+					listedStringKeys.set(event.calibrationEventId, stringKeys);
+				}
+			});
+			const details = await Promise.all(Array.from(listedStringKeys, async ([eventId, stringKeys]) => {
+				const event = await getCalibrationEvent(eventId).catch(() => null);
+				if (!event || event.calibrationEventId !== eventId || !isOpenCalibration(event)) return null;
+				return stringKeys.has(event.configuration?.stringKey) ? event : null;
+			}));
+			if (!mounted || !hasBmsSession()) return;
+			activeCalibrations = details.filter((event): event is CalibrationEventDetail => event !== null);
+			error = '';
+		} catch (cause) {
+			if (mounted) error = cause instanceof Error ? cause.message : 'Unable to load the BMS dashboard.';
+		} finally {
+			loading = false;
+		}
 	}
 	function display(value:string){return value.trim()||'Not set'}
 	function openCalibrate(){const selected=items.find(item=>{const event=calibrationFor(item);return !event||event.status==='DRAFT'})??items[0];calibrationStringIndex=selected?.config.stringIndex??0;const openEvent=selected?calibrationFor(selected):null;calibrationType=openEvent?.status==='DRAFT'&&openEvent.eventType==='MONTHLY_INSPECTION'?'MONTHLY_INSPECTION':'INITIAL_BASELINE';calibrationCreateError='';calibrateOpen=true}
 	function selectCalibrationString(item:BmsDashboardItem){calibrationStringIndex=item.config.stringIndex;const openEvent=calibrationFor(item);if(openEvent?.status==='DRAFT'&&(openEvent.eventType==='INITIAL_BASELINE'||openEvent.eventType==='MONTHLY_INSPECTION'))calibrationType=openEvent.eventType}
-	function stringIndexFor(event:CalibrationEventDetail){return Number(event.stringId.replace(/^str/,''))||items[0]?.config.stringIndex||0}
-	function calibrationFor(item:BmsDashboardItem){return activeCalibrations.find(event=>stringIndexFor(event)===item.config.stringIndex)??null}
-	function duplicateOpenEvent(cause:unknown){const value=cause instanceof Error?cause.message:String(cause);return value.includes('calibration_event_one_open_per_string')||value.toLowerCase().includes('duplicate key')}
-	async function recoverOpenCalibration(){const summaries=await listCalibrationEvents(calibrationStringIndex);const summary=summaries.find(event=>['DRAFT','ACTIVE','BLOCKED','REVALIDATION_REQUIRED'].includes(event.status));return summary?getCalibrationEvent(summary.calibrationEventId):null}
-	async function createAndStartCalibration(){
-		if(!calibrationStringIndex||creatingCalibration||(selectedOpenCalibration?.status!=='DRAFT'&&!!selectedOpenCalibration))return;
-		creatingCalibration=true;calibrationCreateError='';
-		try{
-			let openEvent=selectedOpenCalibration;
-			if(!openEvent){
-				try{openEvent=calibrationType==='INITIAL_BASELINE'?await createCalibrationEvent({stringIndex:calibrationStringIndex,eventType:'INITIAL_BASELINE',currentDirection,dischargeMethod:'C10',dischargeEndpointMode:'FULL_CUTOFF'}):await createCalibrationEvent({stringIndex:calibrationStringIndex,eventType:'MONTHLY_INSPECTION',currentDirection})}
-				catch(cause){if(!duplicateOpenEvent(cause))throw cause;openEvent=await recoverOpenCalibration();if(!openEvent)throw cause}
+	function isOpenCalibration(event: Pick<CalibrationEventDetail, 'status'>) {
+		return ['DRAFT', 'ACTIVE', 'BLOCKED', 'REVALIDATION_REQUIRED'].includes(event.status);
+	}
+	function calibrationFor(item: BmsDashboardItem) {
+		return activeCalibrations.find(event => event.configuration?.stringKey === item.config.id) ?? null;
+	}
+	function duplicateOpenEvent(cause: unknown) {
+		const value = cause instanceof Error ? cause.message : String(cause);
+		return value.includes('calibration_event_one_open_per_string') || value.toLowerCase().includes('duplicate key');
+	}
+	async function recoverOpenCalibration(item: BmsDashboardItem) {
+		const summaries = await listCalibrationEvents(item.config.stringIndex);
+		const summary = summaries.find(isOpenCalibration);
+		if (!summary) return null;
+		const event = await getCalibrationEvent(summary.calibrationEventId);
+		return event.calibrationEventId === summary.calibrationEventId && event.configuration?.stringKey === item.config.id && isOpenCalibration(event)
+			? event
+			: null;
+	}
+	async function createAndStartCalibration() {
+		const selected = selectedCalibrationString;
+		if (!selected || creatingCalibration || (selectedOpenCalibration && selectedOpenCalibration.status !== 'DRAFT')) return;
+		const { id: stringKey, stringIndex } = selected.config;
+		creatingCalibration = true;
+		calibrationCreateError = '';
+		try {
+			let openEvent = selectedOpenCalibration;
+			if (!openEvent) {
+				try {
+					openEvent = calibrationType === 'INITIAL_BASELINE'
+						? await createCalibrationEvent({ stringIndex, eventType: 'INITIAL_BASELINE', currentDirection, dischargeMethod: 'C10', dischargeEndpointMode: 'FULL_CUTOFF' })
+						: await createCalibrationEvent({ stringIndex, eventType: 'MONTHLY_INSPECTION', currentDirection });
+				} catch (cause) {
+					if (!duplicateOpenEvent(cause)) throw cause;
+					openEvent = await recoverOpenCalibration(selected);
+					if (!openEvent) throw cause;
+				}
 			}
-			const current=openEvent.status==='DRAFT'?await startCalibrationEvent(openEvent.calibrationEventId,openEvent.eventVersion):openEvent;
-			activeCalibrations=[current,...activeCalibrations.filter(event=>stringIndexFor(event)!==calibrationStringIndex)];calibrateOpen=false;
+			if (openEvent.configuration?.stringKey !== stringKey) throw new Error('The calibration event does not match the selected string.');
+			const current = openEvent.status === 'DRAFT'
+				? await startCalibrationEvent(openEvent.calibrationEventId, openEvent.eventVersion)
+				: openEvent;
+			if (current.calibrationEventId !== openEvent.calibrationEventId || current.configuration?.stringKey !== stringKey) {
+				throw new Error('The calibration event response does not match the selected event and string.');
+			}
+			activeCalibrations = [current, ...activeCalibrations.filter(event => event.configuration?.stringKey !== stringKey)];
+			calibrateOpen = false;
+		} catch (cause) {
+			calibrationCreateError = cause instanceof Error ? cause.message : 'Unable to create and start the calibration event.';
+		} finally {
+			creatingCalibration = false;
 		}
-		catch(cause){calibrationCreateError=cause instanceof Error?cause.message:'Unable to create and start the calibration event.'}
-		finally{creatingCalibration=false}
 	}
 	function activeAlarms(item:BmsDashboardItem){return alarmsByString[item.config.id]?.filter(alarm=>alarm.conditionActive)??[]}
 	function disconnected(item:BmsDashboardItem){const summary=item.telemetry.summary;return!item.telemetry.active||item.telemetry.calculation.snapshotStale||[summary.avgVoltage,summary.avgResistance,summary.stringVoltage,summary.stringCurrent,summary.avgTemperature].every(value=>value===null)}
@@ -72,7 +151,7 @@
 	<div class="site-card">
 		<span class="site-icon"><Home size={20}/></span>
 		<div class="site-facts"><div><span>Substation</span><strong title={display(site.substation)}>{display(site.substation)}</strong></div><div><span>MAXiCom serial number</span><strong title={display(site.maxicomSerial)}>{display(site.maxicomSerial)}</strong></div></div>
-		<div class="fleet-summary"><span><strong>{error&&!items.length?'—':items.length}</strong> strings</span><span class:has-alarm={alarmStrings>0}><strong>{alarmError?'—':alarmStrings}</strong> alarm</span><span class:has-offline={offlineStrings>0}><strong>{error&&!items.length?'—':offlineStrings}</strong> offline</span>{#if unknownAlarmStrings}<span><strong>{unknownAlarmStrings}</strong> alarm status unknown</span>{/if}</div>
+		<div class="fleet-summary"><span><strong>{error&&!items.length?'—':items.length}</strong> strings</span><span class:has-alarm={(activeAlarmCount??0)>0}><strong>{(error&&!items.length)||alarmError||activeAlarmCount===null?'—':activeAlarmCount}</strong> active alarms</span><span class:has-offline={offlineStrings>0}><strong>{error&&!items.length?'—':offlineStrings}</strong> offline</span>{#if unknownAlarmStrings}<span><strong>{unknownAlarmStrings}</strong> alarm status unknown</span>{/if}</div>
 		<button class="calibrate" type="button" disabled={!items.length} onclick={openCalibrate}><Activity size={17}/>Calibrate</button>
 		<button class:loading class="refresh" aria-label="Refresh dashboard" disabled={loading} onclick={()=>load()}><RefreshCw size={18}/></button>
 	</div>
@@ -82,7 +161,7 @@
 	{#if loading&&!items.length}
 		<div class="loading-card"><i></i><strong>Loading live string data…</strong></div>
 	{:else if items.length}
-		<div class="string-grid" class:expanded={expandedString!==null}>{#each visibleItems as item (item.config.id)}{@const calibration=calibrationFor(item)}<BmsLiveStringPanel {item} {calibration} expanded={expandedString!==null} onToggleExpanded={()=>expandedStringId=expandedStringId===item.config.id?null:item.config.id} alarmOccurrences={alarmsByString[item.config.id]??null} onOpenCalibration={()=>onOpenCalibration(item.config.stringIndex,calibration?.calibrationEventId??0)}/>{/each}</div>
+		<div class="string-grid" class:expanded={expandedString!==null}>{#each visibleItems as item (item.config.id)}{@const calibration=calibrationFor(item)}<BmsLiveStringPanel {item} {calibration} expanded={expandedString!==null} onToggleExpanded={()=>expandedStringId=expandedStringId===item.config.id?null:item.config.id} alarmOccurrences={alarmsByString[item.config.id]??null} onOpenCalibration={()=>onOpenCalibration(item.config.stringIndex,calibration?.calibrationEventId??0)} onOpenAlerts={()=>onOpenAlerts(item.config.id)}/>{/each}</div>
 	{:else if error}
 		<div class="empty-card"><strong>String data is unavailable</strong><span>Retry when the connection is available.</span></div>
 	{:else}

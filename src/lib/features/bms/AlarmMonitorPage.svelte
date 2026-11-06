@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
+    import { countActiveAlarms, initialAlarmStringKey } from '$lib/services/bms-alarm-summary';
     import { AlertTriangle, BellRing, RefreshCw, ShieldAlert } from '@lucide/svelte';
     import {
         getBmsStringTelemetry,
@@ -11,6 +12,8 @@
         type BmsMonitoringFrame
     } from '$lib/services/bms-api';
 
+    let { initialStringKey = '' }: { initialStringKey?: string } = $props();
+    let mounted = false;
     let strings = $state<BatteryString[]>([]);
     let selectedStringKey = $state('');
     let frame = $state<BmsMonitoringFrame | null>(null);
@@ -19,7 +22,7 @@
     let refreshing = $state(false);
     let error = $state('');
     let frameError = $state('');
-    let alarmListUnavailable = $state(false);
+    let alarmListUnavailable = $state(true);
     let lastUpdatedAt = $state<Date | null>(null);
     let refreshPromise: Promise<void> | null = null;
 
@@ -28,18 +31,18 @@
     const sensorFrameDetails = $derived(frame?.alarmDetails.filter((detail) => detail.alarm === 'SENSOR_MODULE_FAILURE') ?? []);
     const liveStateUnavailable = $derived(!frame || frame.stale);
     const unavailableEvaluations = $derived(Object.entries(frame?.alarmEvaluations ?? {}).filter(([, status]) => status === 'UNAVAILABLE').map(([alarm]) => label(alarm)));
-    const activeCount = $derived(regularAlarms.filter((alarm) => alarm.conditionActive).length + (sensorFailures.some((alarm) => alarm.conditionActive) ? 1 : 0));
+    const activeCount = $derived(countActiveAlarms(alarms));
     const clearedCount = $derived(regularAlarms.filter((alarm) => !!alarm.clearedAt).length + (sensorFailures.length > 0 && sensorFailures.every((alarm) => !!alarm.clearedAt) ? 1 : 0));
     const topLevelCount = $derived(regularAlarms.length + (sensorFailures.length ? 1 : 0));
 
     onMount(() => {
-        let cancelled = false;
+        mounted = true;
         let timer: ReturnType<typeof setInterval> | undefined;
         void initialize().finally(() => {
-            if (!cancelled) timer = setInterval(() => void refresh(), 15_000);
+            if (mounted) timer = setInterval(() => void refresh(), 15_000);
         });
         return () => {
-            cancelled = true;
+            mounted = false;
             if (timer) clearInterval(timer);
         };
     });
@@ -49,19 +52,22 @@
         error = '';
         try {
             if (!hasBmsSession()) throw new Error('Authenticate with the BMS platform to view alarms.');
-            strings = await listBmsStrings();
-            if (!selectedStringKey && strings.length) selectedStringKey = strings[0].id;
+            const availableStrings = await listBmsStrings();
+            if (!mounted) return;
+            strings = availableStrings;
+            selectedStringKey = initialAlarmStringKey(strings, initialStringKey);
+            if (initialStringKey && !selectedStringKey) throw new Error(`String ${initialStringKey} is no longer available. Select another string to view its alarms.`);
             if (selectedStringKey) await refresh();
         } catch (reason) {
-            error = message(reason);
+            if (mounted) error = message(reason);
         } finally {
-            loading = false;
+            if (mounted) loading = false;
         }
     }
 
     function refresh(afterCurrent = false): Promise<void> {
         if (refreshPromise) return afterCurrent ? refreshPromise.then(() => refresh()) : refreshPromise;
-        if (!selectedStringKey) return Promise.resolve();
+        if (!mounted || !selectedStringKey) return Promise.resolve();
         refreshPromise = runRefresh().finally(() => refreshPromise = null);
         return refreshPromise;
     }
@@ -77,6 +83,7 @@
             getBmsStringTelemetry(selectedString.stringIndex),
             listOpenBmsMonitoringAlarms(requestedStringKey)
         ]);
+        if (!mounted) return;
         if (requestedStringKey !== selectedStringKey) {
             refreshing = false;
             return;
@@ -103,7 +110,8 @@
         selectedStringKey = (event.currentTarget as HTMLSelectElement).value;
         frame = null;
         alarms = [];
-        alarmListUnavailable = false;
+        lastUpdatedAt = null;
+        alarmListUnavailable = true;
         await refresh(true);
     }
 
@@ -145,7 +153,7 @@
     <section class="toolbar" aria-label="Alarm filters">
         <label>String ID
             <select value={selectedStringKey} onchange={changeString} disabled={loading || !strings.length}>
-                {#if !strings.length}<option value="">No strings available</option>{/if}
+                {#if !strings.length}<option value="">No strings available</option>{:else if !selectedStringKey}<option value="" disabled>Select a string</option>{/if}
                 {#each strings as item}<option value={item.id}>{item.id}</option>{/each}
             </select>
         </label>
@@ -159,6 +167,8 @@
         <section class="state">Loading alarm monitoring…</section>
     {:else if !strings.length}
         <section class="state">No battery string is configured.</section>
+    {:else if !selectedStringKey}
+        <section class="state">Select a battery string to view its alarms.</section>
     {:else}
         {#if !frame}
             <div class="message warning reference-warning"><AlertTriangle size={17} />Live monitoring metadata unavailable. Persisted alarm occurrences remain available.</div>
@@ -182,7 +192,7 @@
         </section>
 
         <section class="alarms-card">
-            <header><div><h3>Open alarm occurrences</h3><p>{topLevelCount} top-level alarm row{topLevelCount === 1 ? '' : 's'} ({alarms.length} persisted occurrence{alarms.length === 1 ? '' : 's'}); {activeCount} condition{activeCount === 1 ? '' : 's'} currently {liveStateUnavailable ? 'last known active' : 'active'}.</p></div></header>
+            <header><div><h3>Open alarm occurrences</h3><p>{#if alarmListUnavailable}Persisted alarm counts are unavailable.{:else}{topLevelCount} top-level alarm row{topLevelCount === 1 ? '' : 's'} ({alarms.length} persisted occurrence{alarms.length === 1 ? '' : 's'}); {activeCount} condition{activeCount === 1 ? '' : 's'} currently {liveStateUnavailable ? 'last known active' : 'active'}.{/if}</p></div></header>
             {#if alarmListUnavailable}
                 <div class="state compact">Persisted alarm occurrences are unavailable.</div>
             {:else if refreshing && !alarms.length}

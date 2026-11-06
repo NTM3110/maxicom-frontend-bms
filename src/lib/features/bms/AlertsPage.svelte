@@ -6,6 +6,7 @@
     import AlarmHistoryPage from './AlarmHistoryPage.svelte';
     import MeasurementHistoryPage from './MeasurementHistoryPage.svelte';
 
+    let { initialStringKey = '' }: { initialStringKey?: string } = $props();
     let activeTab = $state<'monitor' | 'conditions' | 'history' | 'measurements' | 'email'>('monitor');
 </script>
 
@@ -18,7 +19,7 @@
         <button type="button" aria-pressed={activeTab === 'email'} class:active={activeTab === 'email'} onclick={() => activeTab = 'email'}><Mail size={17} />Email Alerts</button>
     </nav>
     {#if activeTab === 'monitor'}
-        <AlarmMonitorPage />
+        <AlarmMonitorPage {initialStringKey} />
     {:else if activeTab === 'conditions'}
         <AlarmTriggerConditions />
     {:else if activeTab === 'history'}

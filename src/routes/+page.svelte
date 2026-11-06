@@ -34,6 +34,7 @@
 	let currentUser = $state<AppUser | null>(null);
 	let userMenuOpen = $state(false);
 	let calibrationStringIndex = $state(0);
+	let alertsStringKey = $state('');
 	let calibrationEventId = $state(0);
 	let applianceTime = $state('');
 	let visibleGroups = $derived(deviceConfig ? getNavigationForConfig(deviceConfig) : navigationGroups);
@@ -113,6 +114,7 @@
 	});
 
 	function selectItem(item: NavigationItem) {
+		if (item.id === 'alerts') alertsStringKey = '';
 		if (item.id === 'calibration') calibrationEventId = 0;
 		activeItem = item;
 	}
@@ -122,6 +124,13 @@
 		calibrationEventId = eventId;
 		const item = visibleGroups.flatMap((group) => group.items).find((entry) => entry.id === 'calibration');
 		if (item) activeItem = item;
+	}
+
+	function openAlerts(stringKey: string) {
+		const item = visibleGroups.flatMap((group) => group.items).find((entry) => entry.id === 'alerts');
+		if (!item) return;
+		alertsStringKey = stringKey;
+		activeItem = item;
 	}
 
 	function handleAuthenticated(user: AppUser) {
@@ -192,7 +201,7 @@
 		<main class="content" aria-label="Application content">
 			{#key bmsSessionRevision}
 			{#if activeItem.id === 'health-monitor_bms'}
-				<BmsDashboardPage onOpenCalibration={openCalibration} />
+				<BmsDashboardPage onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} />
 			{:else if activeItem.id === 'health-monitor_hybrid'}
 				<RtsStatusPage config={deviceConfig} />
 			{:else if activeItem.id === 'battery-strings'}
@@ -224,7 +233,7 @@
 			{:else if activeItem.id === 'assets'}
 				<AssetManagementPage />
 			{:else if activeItem.id === 'alerts'}
-				<AlertsPage />
+				{#key alertsStringKey}<AlertsPage initialStringKey={alertsStringKey} />{/key}
 			{:else if activeItem.id === 'maintenance'}
 				<MaintenancePage />
 			{:else if activeItem.id === 'ntp-server'}
