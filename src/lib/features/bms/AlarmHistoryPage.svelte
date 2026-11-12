@@ -12,7 +12,11 @@
     let generation = 0;
     onMount(() => { void initialize(); return () => { generation += 1; }; });
     function message(cause: unknown) { return cause instanceof Error ? cause.message : 'The alarm history request failed.'; }
-    function number(value: number | null) { return value === null ? '—' : value.toLocaleString(undefined, { maximumFractionDigits: 3 }); }
+    function number(value: number | null | undefined, unit?: string | null) {
+        if (value == null) return '—';
+        const formatted = value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+        return unit ? `${formatted} ${unit}` : formatted;
+    }
     async function initialize() {
         try {
             if (!hasBmsSession()) throw new Error('Sign in to view alarm history.');
@@ -64,9 +68,16 @@
         {#each alarms as item (item.id)}
             <article class:condition-active={item.conditionActive}>
                 <div class="occurrence-heading"><div><span class="status" class:active={item.conditionActive}>{item.clearedAt ? 'CLEARED' : item.conditionActive ? 'ACTIVE (last saved)' : item.status === 'LATCHED' ? 'LATCHED' : 'CLEARING'}</span><h3>{monitoringLabel(item.alarm)}</h3><span class="subject">{item.stringKey} · {item.cellIndex ? `Cell ${item.cellIndex}` : item.subjectKey} · #{item.id}</span></div><time>{historyTime(item.raisedAt)}</time></div>
-                <dl class="summary"><div><dt>Observed</dt><dd>{number(item.triggerObservedValue)}</dd></div><div><dt>Threshold</dt><dd>{number(item.triggerThresholdValue)}</dd></div><div><dt>Condition cleared</dt><dd>{historyTime(item.conditionClearedAt)}</dd></div><div><dt>Occurrence closed</dt><dd>{historyTime(item.clearedAt)}</dd></div></dl>
+                <dl class="summary"><div><dt>Observed at raise</dt><dd>{number(item.triggerObservedValue, item.unit)}</dd></div><div><dt>Threshold at raise</dt><dd>{number(item.triggerThresholdValue, item.unit)}</dd></div><div><dt>Condition cleared</dt><dd>{historyTime(item.conditionClearedAt)}</dd></div><div><dt>Occurrence closed</dt><dd>{historyTime(item.clearedAt)}</dd></div></dl>
                 <details><summary>Details and transitions ({item.transitions.length})</summary>
-                    <dl class="facts"><div><dt>Trigger reason</dt><dd>{item.triggerReason ?? '—'}</dd></div><div><dt>Trigger policy version</dt><dd>{item.triggerPolicyVersion ?? '—'}</dd></div><div><dt>Lifecycle policy version</dt><dd>{item.policyVersion}</dd></div><div><dt>Confirmation / clear</dt><dd>{item.raiseSamples} / {item.clearSamples} samples</dd></div><div><dt>Hysteresis</dt><dd>{number(item.hysteresisValue)} {item.hysteresisUnit}</dd></div><div><dt>Measurement time</dt><dd>{historyTime(item.triggerCapturedAt)}</dd></div>{#if item.activeCalibration?.calibrationEventId}<div><dt>Calibration event</dt><dd>#{item.activeCalibration.calibrationEventId}{#if item.activeCalibration.calibrationStageId} · stage #{item.activeCalibration.calibrationStageId}{/if}{#if item.activeCalibration.calibrationProcessId} · process #{item.activeCalibration.calibrationProcessId}{/if}</dd></div>{/if}{#if item.acknowledgedAt}<div><dt>Legacy acknowledgement</dt><dd>{historyTime(item.acknowledgedAt)} · {item.acknowledgedBy ?? '—'}</dd></div>{/if}</dl>
+                    <dl class="facts">
+                        {#if item.triggerReferenceKind || item.triggerReferenceValue != null}
+                            <div>
+                                <dt>Reference at raise</dt>
+                                <dd>{number(item.triggerReferenceValue, item.unit)}{#if item.triggerReferenceKind} · {monitoringLabel(item.triggerReferenceKind)}{/if}</dd>
+                            </div>
+                        {/if}
+                        <div><dt>Trigger reason</dt><dd>{item.triggerReason ?? '—'}</dd></div><div><dt>Trigger policy version</dt><dd>{item.triggerPolicyVersion ?? '—'}</dd></div><div><dt>Lifecycle policy version</dt><dd>{item.policyVersion}</dd></div><div><dt>Confirmation / clear</dt><dd>{item.raiseSamples} / {item.clearSamples} samples</dd></div><div><dt>Hysteresis</dt><dd>{number(item.hysteresisValue)} {item.hysteresisUnit}</dd></div><div><dt>Measurement time</dt><dd>{historyTime(item.triggerCapturedAt)}</dd></div>{#if item.activeCalibration?.calibrationEventId}<div><dt>Calibration event</dt><dd>#{item.activeCalibration.calibrationEventId}{#if item.activeCalibration.calibrationStageId} · stage #{item.activeCalibration.calibrationStageId}{/if}{#if item.activeCalibration.calibrationProcessId} · process #{item.activeCalibration.calibrationProcessId}{/if}</dd></div>{/if}{#if item.acknowledgedAt}<div><dt>Legacy acknowledgement</dt><dd>{historyTime(item.acknowledgedAt)} · {item.acknowledgedBy ?? '—'}</dd></div>{/if}</dl>
                     {#if item.transitions.length}<ol class="transitions">{#each [...item.transitions].sort((a,b) => (a.transitionedAt ?? '').localeCompare(b.transitionedAt ?? '') || a.id - b.id) as transition}<li><div><strong>{monitoringLabel(transition.type)}</strong><time>{historyTime(transition.transitionedAt)}</time><span>{transition.actor ?? 'System'}</span></div><p>{transition.reason ?? '—'}</p><small>Observed {number(transition.observedValue)} · threshold {number(transition.thresholdValue)}</small></li>{/each}</ol>{:else}<p class="note">No transition is available.</p>{/if}
                 </details>
             </article>

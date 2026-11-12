@@ -247,8 +247,14 @@
                                 <div class="identity"><span class="status" class:active={alarm.conditionActive}>{alarm.conditionActive ? evaluationUnavailable(alarm.alarm) ? 'LAST KNOWN ACTIVE' : 'ACTIVE' : alarm.status}</span><strong>{label(alarm.alarm)}</strong><small>#{alarm.id} · {alarm.subjectKey}{#if evaluationUnavailable(alarm.alarm)} · evaluation unavailable{/if}</small></div>
                                 <dl>
                                     <div><dt>Raised</dt><dd>{date(alarm.raisedAt)}</dd></div>
-                                    <div><dt>Observed</dt><dd>{number(alarm.triggerObservedValue)}</dd></div>
-                                    <div><dt>Threshold</dt><dd>{number(alarm.triggerThresholdValue)}</dd></div>
+                                    <div><dt>Observed at raise</dt><dd>{number(alarm.triggerObservedValue)}{#if alarm.triggerObservedValue != null && alarm.unit} {alarm.unit}{/if}</dd></div>
+                                    <div><dt>Threshold at raise</dt><dd>{number(alarm.triggerThresholdValue)}{#if alarm.triggerThresholdValue != null && alarm.unit} {alarm.unit}{/if}</dd></div>
+                                    {#if alarm.triggerReferenceKind || alarm.triggerReferenceValue != null}
+                                        <div>
+                                            <dt>Reference at raise</dt>
+                                            <dd>{number(alarm.triggerReferenceValue ?? null)}{#if alarm.triggerReferenceValue != null && alarm.unit} {alarm.unit}{/if}{#if alarm.triggerReferenceKind} · {label(alarm.triggerReferenceKind)}{/if}</dd>
+                                        </div>
+                                    {/if}
                                     <div><dt>Lifecycle</dt><dd>{alarm.clearedAt ? `Auto-cleared · ${date(alarm.clearedAt)}` : alarm.conditionActive ? 'Condition active' : 'Clearing'}</dd></div>
                                 </dl>
                             </div>
