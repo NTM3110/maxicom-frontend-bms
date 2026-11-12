@@ -61,7 +61,7 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 		label: 'SYSTEM',
 		items: [
 			{ id: 'ntp-server', label: 'NTP Server', icon: Clock3 },
-			{ id: 'alerts', label: 'Alerts', icon: MailWarning },
+			{ id: 'alerts', label: 'Alarm', icon: MailWarning },
 			{ id: 'maintenance', label: 'Maintenance', icon: Wrench },
 			accountItem
 		]
