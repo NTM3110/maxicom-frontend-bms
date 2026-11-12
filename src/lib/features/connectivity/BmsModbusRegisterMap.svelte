@@ -18,6 +18,11 @@
 		return first === last ? `${first}` : `${first}–${last}`;
 	}
 
+	let cellId = $state(1);
+	let cellBase = $derived(map.firstCellRelativeAddress == null || map.registersPerCell == null
+		? null
+		: map.firstCellRelativeAddress + (cellId - 1) * map.registersPerCell);
+
 	function bitMask(bit: number) {
 		return `0x${(1 << bit).toString(16).padStart(4, '0').toUpperCase()}`;
 	}
@@ -90,6 +95,38 @@
 			</table>
 		</div>
 		<p class="note">If a validity bit is 0, ignore the matching active bit. Both masks are 0 when no monitoring frame is available; bits 12–15 are unused.</p>
+		{#if map.stringSiStateRelativeAddress && map.stringSiValidityRelativeAddress && map.configuredCellCountRelativeAddress}
+			<h4>String and collector signals</h4>
+			<div class="table-scroll"><table>
+				<thead><tr><th scope="col">Reference</th><th scope="col">FC4 offset</th><th scope="col">U16 value</th></tr></thead>
+				<tbody>
+					<tr><td>{address(map.stringSiStateRelativeAddress)}</td><td>{offset(map.stringSiStateRelativeAddress)}</td><td>Signal state bits</td></tr>
+					<tr><td>{address(map.stringSiValidityRelativeAddress)}</td><td>{offset(map.stringSiValidityRelativeAddress)}</td><td>Signal validity bits</td></tr>
+					<tr><td>{address(map.configuredCellCountRelativeAddress)}</td><td>{offset(map.configuredCellCountRelativeAddress)}</td><td>Configured cell count</td></tr>
+				</tbody>
+			</table></div>
+			<p class="note">Bits 0 and 1 are low and high string voltage. Bit 3 is high ambient temperature. Bits 2 and 4 are reserved for high current and collector faults and currently have validity 0.</p>
+		{/if}
+		{#if cellBase !== null}
+			<h4>Cell registers</h4>
+			<label>Cell
+				<select bind:value={cellId}>
+					{#each Array.from({ length: map.maxCellCount ?? 1 }, (_, index) => index + 1) as id}
+						<option value={id}>{id}</option>
+					{/each}
+				</select>
+			</label>
+			<div class="table-scroll"><table>
+				<thead><tr><th scope="col">Reference</th><th scope="col">FC4 offset</th><th scope="col">Signal</th><th scope="col">Conversion</th></tr></thead>
+				<tbody>
+					<tr><td>{range(cellBase, 2, address)}</td><td>{range(cellBase, 2, offset)}</td><td>Cell voltage</td><td>S32 ÷ 1000 V</td></tr>
+					<tr><td>{range(cellBase + 2, 2, address)}</td><td>{range(cellBase + 2, 2, offset)}</td><td>Cell resistance</td><td>S32 ÷ 1 µΩ</td></tr>
+					<tr><td>{range(cellBase + 4, 2, address)}</td><td>{range(cellBase + 4, 2, offset)}</td><td>Cell temperature</td><td>S32 ÷ 10 °C</td></tr>
+					<tr><td>{address(cellBase + 6)}</td><td>{offset(cellBase + 6)}</td><td>Cell alarms</td><td>U16 bitmask</td></tr>
+				</tbody>
+			</table></div>
+			<p class="note">Bits 0–3 are low voltage, high voltage, high resistance and high temperature. Bits 8–11 mark whether the corresponding alarm could be evaluated. Read the configured cell count before selecting the cell blocks. FC4 reads are limited to 125 registers per request.</p>
+		{/if}
 	</div>
 </section>
 
