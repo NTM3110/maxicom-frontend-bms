@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CalibrationSampleSettings from "./CalibrationSampleSettings.svelte";
 	import { onMount } from 'svelte';
 	import { ArrowLeft } from '@lucide/svelte';
 	import BmsCompactCellVoltageTable from './BmsCompactCellVoltageTable.svelte';
@@ -175,6 +176,7 @@
 				<div><span>Blocker reason</span><strong>{text(finalizedSample.blockerReason)}</strong></div>
 				<div><span>Snapshot sequence</span><strong>{finalizedSample.snapshotSequence}</strong></div>
 			</div>
+			<CalibrationSampleSettings settings={finalizedSample.usedConfig} />
 			<div class="table-wrap"><table><thead><tr><th>Snapshot generation</th><th>Mapping version</th><th>Current measured at</th><th>Delta seconds</th><th>Delta Ah</th><th>Raw used Ah</th><th>Corrected used Ah</th><th>SoC / method</th><th>DoD</th><th>Representative discharge temp.</th><th>Temperature factor Kc</th><th>Float target</th><th>Boost target</th><th>Persisted at</th></tr></thead><tbody><tr>
 				<td>{text(finalizedSample.snapshotGeneration)}</td><td>{finalizedSample.mappingVersion ?? '—'}</td><td>{formatCalibrationTime(finalizedSample.currentMeasuredAt)}</td><td>{number(finalizedSample.deltaSeconds, 's')}</td><td>{number(finalizedSample.deltaAh, 'Ah')}</td><td>{number(finalizedSample.rawUsedAh, 'Ah')}</td><td>{number(finalizedSample.correctedUsedAh, 'Ah')}</td><td>{number(finalizedSample.socPct, '%')} · {text(finalizedSample.socMethod)}</td><td>{number(finalizedSample.dodPct, '%')}</td><td>{number(finalizedSample.representativeDischargeTemperatureC, '°C')}</td><td>{number(finalizedSample.temperatureFactorKc)}</td><td>{number(finalizedSample.floatTargetVoltageV, 'V')}</td><td>{number(finalizedSample.boostTargetVoltageV, 'V')}</td><td>{formatCalibrationTime(finalizedSample.createdAt)}</td>
 			</tr></tbody></table></div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CalibrationSampleSettings from "./CalibrationSampleSettings.svelte";
 	import BmsVoltageBand from './BmsVoltageBand.svelte';
 	import { eventVoltageMode, eventVoltageTolerance } from '$lib/services/voltage-range';
 	import { sameCalibrationCurve } from '$lib/services/calibration-curve';
@@ -255,6 +256,7 @@
 				<div><span>Float / Boost target</span><strong>{formatNumber(selectedSample.floatTargetVoltageV, 'V')} · {formatNumber(selectedSample.boostTargetVoltageV, 'V')}</strong></div>
 				<div><span>Blocker</span><strong>{selectedSample.blockerReason ?? 'None'}</strong></div>
 			</div>
+			<CalibrationSampleSettings settings={selectedSample.usedConfig} />
 			<div class="table-wrap cell-table"><table><thead><tr><th>Cell</th><th>Voltage</th><th>Temperature</th><th>Resistance</th><th>SoC / method</th><th>SoH / method</th><th>Quality / warning</th></tr></thead><tbody>
 				{#each selectedSample.cells as cell}<tr><td>#{cell.cellIndex}</td><td>{formatNumber(cell.voltageV, 'V')}</td><td>{formatNumber(cell.temperatureC, '°C', 1)}</td><td>{formatNumber(cell.resistanceUohm, 'µΩ', 0)}</td><td>{formatNumber(cell.socPct, '%', 2)} · {cell.socMethod ?? '—'}</td><td>{formatNumber(cell.sohPct, '%', 2)} · {cell.sohMethod ?? '—'}</td><td>{cell.quality ?? '—'}{cell.availabilityWarning ? ` · ${cell.availabilityWarning}` : ''}</td></tr>{/each}
 			</tbody></table></div>
