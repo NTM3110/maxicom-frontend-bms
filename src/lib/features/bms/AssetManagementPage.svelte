@@ -5,10 +5,14 @@
 	import Panel from './BmsPanel.svelte';
 	import Field from './BmsField.svelte';
 	import Read from './BmsReadField.svelte';
-	import { getBmsAssetSite, getBmsAssetString, getBmsStringTelemetry, hasBmsSession, listBmsAssetSohHistory, listBmsStrings, saveBmsAssetProfiles, type BatteryString, type BmsSohHistoryPoint, type BmsStringTelemetry } from '$lib/services/bms-api';
+	import { getBmsAssetSite, getBmsAssetString, getBmsStringTelemetry, hasBmsSession, listBmsAssetSohHistory, listBmsStrings, saveBmsAssetProfiles, type BmsAssetTestReference, type BatteryString, type BmsSohHistoryPoint, type BmsStringTelemetry } from '$lib/services/bms-api';
 	import { emptyBmsDeviceProfile, emptyBmsSiteProfile, type BmsDeviceProfile, type BmsSiteProfile } from '$lib/services/bms-asset-profile';
 
-	let { canEdit = true }: { canEdit?: boolean } = $props();
+	let { canEdit = true, onOpenReport }: {
+		canEdit?: boolean;
+		onOpenReport?: (stringIndex: number, eventId: number) => void;
+	} = $props();
+	let reference = $state<BmsAssetTestReference | null>(null);
 	let strings = $state<BatteryString[]>([]);
 	let selectedIndex = $state(0);
 	let telemetry = $state<BmsStringTelemetry | null>(null);
@@ -59,6 +63,7 @@
 		const version = ++selectionVersion;
 		const index = Number(selectedIndex);
 		deviceReady = false;
+		reference = null;
 		device = emptyBmsDeviceProfile();
 		history = [];
 		telemetry = null;
@@ -74,6 +79,7 @@
 			]);
 			if (version !== selectionVersion) return;
 			device = { ...emptyBmsDeviceProfile(), ...(asset.profile ?? {}) };
+			reference = asset.reference ?? null;
 			savedDeviceForm = JSON.stringify(device);
 			history = points;
 			telemetry = live;
@@ -105,6 +111,7 @@
 			savedSiteForm = JSON.stringify(site);
 			if (index === Number(selectedIndex)) {
 				device = { ...emptyBmsDeviceProfile(), ...(savedDevice?.profile ?? {}) };
+				reference = savedDevice?.reference ?? null;
 				savedDeviceForm = JSON.stringify(device);
 				history = savedHistory;
 			}
@@ -115,6 +122,9 @@
 			saving = false;
 		}
 	}
+	function testValue(value: number | null | undefined, unit: string, digits = 2) {
+		return value == null ? 'No data' : `${fmt(value, digits)} ${unit}`;
+	}
 	const fmt = (value: unknown, digits = 2) => value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : 'N/A';
 </script>
 <section class="page" data-idle-return-blocked={saving || (ready && savedSiteForm !== JSON.stringify(site))
@@ -124,9 +134,27 @@
 	<div class="two"><Panel title="Battery identity"><div class="grid"><Field readOnly={!canEdit} label="DC level" bind:value={device.dcLevel}/><Field readOnly={!canEdit} label="Battery bank / string ID" bind:value={device.batteryBankId}/></div></Panel><Panel title="Technical"><div class="grid"><Field readOnly={!canEdit} label="Manufacturer" bind:value={device.manufacturer}/><label>Technologies<select disabled={!canEdit} bind:value={device.technology}><option value="">Select technology</option><option>AGM</option><option>GEL</option></select></label><Field readOnly={!canEdit} label="Rated voltage" bind:value={device.normalVoltage}/><Read label="Capacity (Ah)" value={`${fmt(selected?.ratedCapacity)} Ah`}/><Read label="Cell / block count per string" value={selected?.cellQty??'N/A'}/></div></Panel></div>
 	<div class="two"><Panel title="Manufacturing"><div class="grid"><Field readOnly={!canEdit} label="Batch / lot number" bind:value={device.batchLotNumber}/><Field readOnly={!canEdit} label="Manufacturing date" type="date" bind:value={device.manufacturingDate}/><Field readOnly={!canEdit} label="Commissioning date" type="date" bind:value={device.commissioningDate}/></div></Panel><Panel title="Installation"><div class="grid"><Field readOnly={!canEdit} label="Installation date" type="date" bind:value={device.installationDate}/><Field readOnly={!canEdit} label="Responsible person" bind:value={device.responsiblePerson}/><Field readOnly={!canEdit} label="Sensor mapping" bind:value={device.sensorMapping}/><label>Sensor calibration status<select disabled={!canEdit} bind:value={device.sensorCalibrationStatus}><option value="">Select status</option><option>Calibrated</option><option>Due for calibration</option><option>Not calibrated</option></select></label></div></Panel></div>
 	<div class="wide"><Panel title="Charging"><div class="grid eval"><Read label="Float · V/cell @ 25 °C" value={selected ? `${selected.floatVoltage.toFixed(2)} ± ${selected.floatVoltageToleranceV.toFixed(2)} · ${voltageRangeText(selected.floatVoltage, selected.floatVoltageToleranceV)}` : '—'}/><Read label="Boost · V/cell @ 25 °C" value={selected ? `${selected.boostVoltage.toFixed(2)} ± ${selected.boostVoltageToleranceV.toFixed(2)} · ${voltageRangeText(selected.boostVoltage, selected.boostVoltageToleranceV)}` : '—'}/><Field readOnly={!canEdit} label="Current limit (A)" type="number" bind:value={device.currentLimit}/></div></Panel></div>
-	<div class="wide"><Panel title="Testing &amp; Health"><div class="grid health"><Field readOnly={!canEdit} label="Voc" bind:value={device.testOcv}/><Field readOnly={!canEdit} label="Float voltage" bind:value={device.testFloatVoltage}/><Field readOnly={!canEdit} label="Internal resistance" bind:value={device.testIr}/><Field readOnly={!canEdit} label="Temperature (negative terminal)" bind:value={device.testNegativeTerminalTemp}/><Read label="SOC" value={telemetry?.summary.stringSoC==null?'N/A':`${fmt(telemetry.summary.stringSoC,1)} %`}/><Read label="SOH" value={telemetry?.summary.stringSoH==null?'N/A':`${fmt(telemetry.summary.stringSoH,1)} %`}/><Field readOnly={!canEdit} label="SOH warning limit (%)" type="number" bind:value={device.sohWarningThreshold}/><Field readOnly={!canEdit} label="SOH replacement limit (%)" type="number" bind:value={device.sohReplaceThreshold}/><Field readOnly={!canEdit} label="Planned replacement date" type="date" bind:value={device.replacementDate}/></div></Panel></div>
+	<div class="wide"><Panel title="Testing &amp; Health">
+		{#if reference}
+			<div class="test-reference">
+				<span>{reference.eventType === 'INITIAL_BASELINE' ? 'Initial Baseline' : 'Six-month inspection'} #{reference.eventId} · {new Date(reference.approvedAt).toLocaleString()}</span>
+				{#if onOpenReport}<button type="button" onclick={() => { if (reference) onOpenReport(Number(selectedIndex), reference.eventId); }}>View report</button>{/if}
+			</div>
+		{:else}<p class="test-reference">No approved test results for this string.</p>{/if}
+		<div class="grid health">
+			<Read label="Voc" value={testValue(reference?.vocV, 'V')}/>
+			<Read label="Float voltage" value={testValue(reference?.floatVoltageV, 'V')}/>
+			<Read label="Float current" value={testValue(reference?.floatCurrentA, 'A', 3)}/>
+			<Read label="Average internal resistance" value={testValue(reference?.averageResistanceUohm, 'µΩ', 0)}/>
+			<Read label="Average cell temperature" value={testValue(reference?.averageCellTemperatureC, '°C', 1)}/>
+			<Read label={reference?.socPct == null ? 'SoC (live estimate)' : 'SoC'} value={testValue(reference?.socPct ?? telemetry?.summary.stringSoC, '%', 1)}/>
+			<Read label={reference?.sohPct == null ? 'SoH (live estimate)' : 'SoH'} value={testValue(reference?.sohPct ?? telemetry?.summary.stringSoH, '%', 1)}/>
+			<Field readOnly={!canEdit} label="SOH warning limit (%)" type="number" bind:value={device.sohWarningThreshold}/><Field readOnly={!canEdit} label="SOH replacement limit (%)" type="number" bind:value={device.sohReplaceThreshold}/><Field readOnly={!canEdit} label="Planned replacement date" type="date" bind:value={device.replacementDate}/></div></Panel></div>
 	<div class="wide"><Panel title="Completed calibration SoH history">{#if !selected}<p class="history-empty">Select a string to view calibration results.</p>{:else if history.length}<div class="history-list"><table><thead><tr><th>Completed at</th><th>SoH</th><th>Source</th></tr></thead><tbody>{#each history as point}<tr><td>{new Date(point.measuredAt).toLocaleString()}</td><td>{fmt(point.soh, 1)} %</td><td>{point.source}</td></tr>{/each}</tbody></table></div>{:else}<p class="history-empty">No completed calibration SoH results for this string.</p>{/if}</Panel></div>
 </section>
 <style>
+	.test-reference { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 14px; color:#536078; }
+	.test-reference button { padding:5px 9px; border:1px solid #d4dff0; border-radius:6px; color:#1749ad; background:white; cursor:pointer; }
+
 	.page{animation:in .18s ease}.head{display:flex;justify-content:space-between;gap:18px;margin-bottom:18px}.head h2{display:flex;align-items:center;gap:9px;margin:0;color:#172b4d;font-size:24px;font-weight:500}.head p{margin:7px 0 0;color:#718096;font-size:16px}.primary{display:inline-flex;align-items:center;gap:7px;height:39px;padding:0 14px;border:0;border-radius:8px;color:#fff;background:#1749ad;font:inherit;cursor:pointer}.device-records{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:15px;padding:14px 17px;border:1px solid #e1e7f0;border-radius:11px;background:#fff}.device-records>div{display:grid;gap:5px}.device-records>div strong{color:#30425e;font-size:15px;font-weight:600}.device-records>div span,.device-records>span{color:#7b8799;font-size:12px}.device-records label{min-width:260px}.two{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:15px}.wide{margin-bottom:15px}.shared-grid{grid-template-columns:repeat(5,minmax(0,1fr))!important}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 14px}.grid.eval,.grid.health{grid-template-columns:repeat(3,minmax(0,1fr))}label{display:grid;gap:6px;color:#536078;font-size:13px}input,select{width:100%;height:39px;padding:0 11px;border:1px solid #d7dfeb;border-radius:7px;color:#273853;background:#fff;font:inherit;font-size:14px}input:disabled{color:#718096;background:#f5f7fa}.history-empty{margin:0;color:#718096;font-size:13px}.history-list{overflow-x:auto}.history-list table{width:100%;border-collapse:collapse;color:#40516c;font-size:13px;text-align:left}.history-list th,.history-list td{padding:9px 11px;border-bottom:1px solid #e7ecf3}.primary:disabled{opacity:.55;cursor:not-allowed}.notice,.error{margin-bottom:13px;padding:10px 12px;border-radius:8px;font-size:13px}.notice{display:flex;align-items:center;gap:7px;color:#28784e;background:#f2fbf5;border:1px solid #cae7d5}.error{color:#b42318;background:#fff1f0;border:1px solid #f3cac6}@keyframes in{from{opacity:0;transform:translateY(4px)}}@media(max-width:1200px){.shared-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}}@media(max-width:950px){.two{grid-template-columns:1fr}.grid.eval,.grid.health,.shared-grid{grid-template-columns:1fr 1fr!important}}@media(max-width:650px){.head{flex-direction:column}.head .primary{justify-content:center}.grid,.grid.eval,.grid.health,.shared-grid{grid-template-columns:1fr!important}.device-records{align-items:stretch;flex-direction:column}.device-records label{min-width:0}}
 </style>

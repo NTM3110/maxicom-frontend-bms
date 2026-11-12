@@ -398,7 +398,16 @@ export async function stopLegacySohSchedule(stringId:string,scheduleId:string){c
 // Asset Management profiles are persisted by the BMS backend. Empty DB rows
 // return null; callers must not substitute browser storage.
 export type BmsAssetSiteResult = { profile: BmsSiteProfile | null; updatedAt: string | null };
-export type BmsAssetStringResult = { stringId: string; profile: BmsDeviceProfile | null; updatedAt: string | null };
+export type BmsAssetTestReference = {
+    eventId: number; eventType: 'INITIAL_BASELINE' | 'SIX_MONTH_INSPECTION'; approvedAt: string;
+    vocV: number | null; floatVoltageV: number | null; floatCurrentA: number | null;
+    averageResistanceUohm: number | null; averageCellTemperatureC: number | null;
+    socPct: number | null; sohPct: number | null;
+};
+export type BmsAssetStringResult = {
+    stringId: string; profile: BmsDeviceProfile | null; updatedAt: string | null;
+    reference?: BmsAssetTestReference | null;
+};
 export type BmsAssetSaveResult = { siteProfile: BmsSiteProfile; stringProfile?: BmsDeviceProfile; updatedAt: string };
 export type BmsSohHistoryPoint = { soh: number; measuredAt: string; source: string };
 export function getBmsAssetSite(): Promise<BmsAssetSiteResult> {

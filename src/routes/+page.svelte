@@ -169,6 +169,10 @@
 
 	function openCalibration(stringIndex: number, eventId = 0) {
 		if (!canOperateBms) return;
+		openCalibrationReport(stringIndex, eventId);
+	}
+
+	function openCalibrationReport(stringIndex: number, eventId: number) {
 		calibrationStringIndex = stringIndex;
 		calibrationEventId = eventId;
 		const item = visibleGroups.flatMap((group) => group.items).find((entry) => entry.id === 'calibration');
@@ -281,7 +285,7 @@
 			{:else if activeItem.id === 'calibration'}
 				<DischargeCalibrationPage initialStringIndex={calibrationStringIndex} initialEventId={calibrationEventId} canOperate={canOperateBms} />
 			{:else if activeItem.id === 'assets'}
-				<AssetManagementPage canEdit={canAdministerBms} />
+				<AssetManagementPage canEdit={canAdministerBms} onOpenReport={openCalibrationReport} />
 			{:else if activeItem.id === 'alerts'}
 				{#key alertsStringKey}<AlertsPage initialStringKey={alertsStringKey} canConfigure={canAdministerBms} />{/key}
 			{:else if activeItem.id === 'maintenance'}
