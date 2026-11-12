@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { BatteryCharging, Maximize2, Minimize2 } from '@lucide/svelte';
+	import { BatteryCharging, History, Maximize2, Minimize2 } from '@lucide/svelte';
 	import { countActiveAlarms } from '$lib/services/bms-alarm-summary';
 	import BmsActiveCalibrationStatus from './BmsActiveCalibrationStatus.svelte';
 	import BmsLiveCellChart from './BmsLiveCellChart.svelte';
@@ -14,7 +14,7 @@
 		CELL_RESISTANCE: { label: 'Cell resistance', unit: 'µΩ', measurement: 'resistance' },
 		SENSOR_MODULE_FAILURE: { label: 'Sensor / module failure' }
 	};
-	let { item, calibration = null, alarmOccurrences = null, onOpenCalibration = () => undefined, onOpenAlerts = () => undefined, expanded = false, onToggleExpanded = () => undefined }: { item:BmsDashboardItem; calibration?:CalibrationEventDetail|null; alarmOccurrences?:BmsAlarmOccurrence[]|null; onOpenCalibration?:()=>void; onOpenAlerts?:()=>void; expanded?:boolean; onToggleExpanded?:()=>void }=$props();
+	let { item, calibration = null, alarmOccurrences = null, onOpenCalibration = () => undefined, onOpenAlerts = () => undefined, onOpenHistory, expanded = false, onToggleExpanded = () => undefined }: { item:BmsDashboardItem; calibration?:CalibrationEventDetail|null; alarmOccurrences?:BmsAlarmOccurrence[]|null; onOpenCalibration?:()=>void; onOpenAlerts?:()=>void; onOpenHistory?:()=>void; expanded?:boolean; onToggleExpanded?:()=>void }=$props();
 	let tab=$state<CellMode>('voltage');
 	let stringLabel = $derived(`ID${item.config.stringIndex}`);
 	let summary = $derived(item.telemetry.summary);
@@ -102,7 +102,9 @@
 <article class="string-panel">
 	<header class="string-head" class:has-calibration={calibration !== null}>
 		<div class="string-title"><span class="string-icon"><BatteryCharging size={18}/></span><div><div class="title-line"><h2>{stringLabel}</h2><span>{dcLevel}</span></div><p>{item.config.cellBrand || 'Unknown brand'} · {item.config.cellModel || 'Unknown model'}</p></div></div>
-		<div class="head-actions"><button type="button" title={expanded?"Minimize string details":"Expand string details"} aria-label={`${expanded?'Minimize':'Expand'} ${stringLabel} details`} aria-expanded={expanded} aria-controls={`string-details-${item.config.id}`} onclick={onToggleExpanded}>{#if expanded}<Minimize2 size={18}/>{:else}<Maximize2 size={18}/>{/if}</button></div>
+		<div class="head-actions">{#if expanded && onOpenHistory}
+			<button type="button" onclick={onOpenHistory}><History size={16} /> History</button>
+		{/if}<button type="button" title={expanded?"Minimize string details":"Expand string details"} aria-label={`${expanded?'Minimize':'Expand'} ${stringLabel} details`} aria-expanded={expanded} aria-controls={`string-details-${item.config.id}`} onclick={onToggleExpanded}>{#if expanded}<Minimize2 size={18}/>{:else}<Maximize2 size={18}/>{/if}</button></div>
 		{#if calibration}
 			<div class="header-calibration"><BmsActiveCalibrationStatus event={calibration} {expanded} onOpen={onOpenCalibration} /></div>
 		{/if}

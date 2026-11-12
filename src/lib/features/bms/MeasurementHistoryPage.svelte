@@ -6,6 +6,7 @@
         MEASUREMENT_FIELDS, MEASUREMENT_QUALITIES, MEASUREMENT_REASONS, USED_CONFIG_FIELDS, monitoringLabel,
         type MeasurementDetail, type MeasurementFilters, type MeasurementRecord } from '$lib/services/bms-monitoring-history';
 
+    let { initialStringKey = '' }: { initialStringKey?: string } = $props();
     const PAGE_SIZE = 50;
     let strings = $state<BatteryString[]>([]), stringKey = $state(''), from = $state(''), to = $state(''), reason = $state(''), quality = $state('');
     let records = $state<MeasurementRecord[]>([]), applied = $state<MeasurementFilters>({});
@@ -21,7 +22,8 @@
         try {
             if (!hasBmsSession()) throw new Error('Sign in to view measurement history.');
             strings = await listBmsStrings();
-            await load({}, 0);
+            stringKey = initialStringKey;
+            await load(initialStringKey ? { stringKey: initialStringKey } : {}, 0);
         } catch (cause) { error = message(cause); loading = false; }
     }
     async function load(filters: MeasurementFilters, index: number, cursor?: string) {
