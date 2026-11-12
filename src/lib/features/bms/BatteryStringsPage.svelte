@@ -7,6 +7,7 @@
 
 	type BatteryString = {
 		id: string;
+		configVersionId?: string;
 		stringIndex: number;
 		name: string;
 		cellQty: number;
@@ -46,7 +47,7 @@
 	onMount(() => { if (hasBmsSession()) void load(); });
 
 	function fromApi(item: import('$lib/services/bms-api').BatteryString): BatteryString {
-		return { id:item.id, stringIndex:item.stringIndex, name:item.stringName, cellQty:item.cellQty, cellBrand:item.cellBrand, cellModel:item.cellModel, ratedCapacity:item.ratedCapacity, cutoffVoltage:item.cutoffVoltage, floatVoltage:item.floatVoltage, boostVoltage:item.boostVoltage, floatVoltageToleranceV:item.floatVoltageToleranceV, boostVoltageToleranceV:item.boostVoltageToleranceV, serialPort:item.serialPortId, rNew:item.rNew, dischargeCurrentDirection:item.dischargeCurrentDirection, socCheckpointPolicy:item.socCheckpointPolicy };
+		return { id:item.id, configVersionId:item.configVersionId, stringIndex:item.stringIndex, name:item.stringName, cellQty:item.cellQty, cellBrand:item.cellBrand, cellModel:item.cellModel, ratedCapacity:item.ratedCapacity, cutoffVoltage:item.cutoffVoltage, floatVoltage:item.floatVoltage, boostVoltage:item.boostVoltage, floatVoltageToleranceV:item.floatVoltageToleranceV, boostVoltageToleranceV:item.boostVoltageToleranceV, serialPort:item.serialPortId, rNew:item.rNew, dischargeCurrentDirection:item.dischargeCurrentDirection, socCheckpointPolicy:item.socCheckpointPolicy };
 	}
 	function fields(value: BatteryStringForm) {
 		return { cellQty:Number(value.cellQty), cellBrand:value.cellBrand.trim(), cellModel:value.cellModel.trim(), ratedCapacity:Number(value.ratedCapacity), cutoffVoltage:Number(value.cutoffVoltage), floatVoltage:Number(value.floatVoltage), boostVoltage:Number(value.boostVoltage), floatVoltageToleranceV:Number(value.floatVoltageToleranceV), boostVoltageToleranceV:Number(value.boostVoltageToleranceV), serialPortId:value.serialPort, rNew:Number(value.rNew), dischargeCurrentDirection:value.dischargeCurrentDirection, socCheckpointPolicy:value.socCheckpointPolicy };
@@ -76,8 +77,11 @@
 		formOpen = true;
 	}
 
+	let editedConfigVersion: string | undefined;
+
 	function openEdit(item: BatteryString) {
 		editingId = item.id;
+		editedConfigVersion = item.configVersionId;
 		const { id: _id, ...editable } = item;
 		form = editable;
 		formError = '';
@@ -99,7 +103,7 @@
 		try {
 			if (hasBmsSession()) {
 				if (editingId === null) await createBmsString(toCreateApi(form));
-				else { const current=strings.find((item)=>item.id===editingId); if(!current) throw new Error('Battery string is no longer available.'); await updateBmsString(current.stringIndex,toUpdateApi(form)); }
+				else { const current=strings.find((item)=>item.id===editingId); if(!current) throw new Error('Battery string is no longer available.'); await updateBmsString(current.stringIndex,toUpdateApi(form),editedConfigVersion); }
 				await load();
 			} else if (editingId === null) strings=[...strings,{...form,name:`str${form.stringIndex}`,id:`str${form.stringIndex}`}];
 			else strings=strings.map((item)=>item.id===editingId?{...form,id:item.id,stringIndex:item.stringIndex}:item);
