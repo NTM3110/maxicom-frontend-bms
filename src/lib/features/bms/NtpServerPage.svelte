@@ -78,7 +78,7 @@
 	}
 </script>
 
-<section class="page">
+<section class="page" data-idle-return-blocked={configuring || serverIp.trim() !== (status?.configuredServer ?? "")}>
 	<div class="page-head">
 		<div>
 			<div class="title"><span class="title-icon"><Clock3 size={22} aria-hidden="true" /></span><h2>NTP Server</h2></div>

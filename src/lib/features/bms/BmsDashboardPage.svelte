@@ -147,7 +147,7 @@
 	function statusFor(item:BmsDashboardItem){return alarmsByString[item.config.id]===null||alarmsByString[item.config.id]===undefined?'unknown':activeAlarms(item).length?'alarm':disconnected(item)?'offline':'normal'}
 </script>
 
-<section class="page">
+<section class="page" data-monitoring-detail={!!expandedString}>
 	<div class="site-card">
 		<span class="site-icon"><Home size={20}/></span>
 		<div class="site-facts"><div><span>Substation</span><strong title={display(site.substation)}>{display(site.substation)}</strong></div><div><span>MAXiCom serial number</span><strong title={display(site.maxicomSerial)}>{display(site.maxicomSerial)}</strong></div></div>

@@ -17,6 +17,8 @@
 	let loading = $state(true);
 	let loadingDevice = $state(false);
 	let saving = $state(false);
+	let savedSiteForm = $state('');
+	let savedDeviceForm = $state('');
 	let ready = $state(false);
 	let deviceReady = $state(false);
 	let waitingForSession = $state(false);
@@ -40,6 +42,7 @@
 			waitingForSession = false;
 			const [siteResult, availableStrings] = await Promise.all([getBmsAssetSite(), listBmsStrings()]);
 			site = { ...emptyBmsSiteProfile(), ...(siteResult.profile ?? {}) };
+			savedSiteForm = JSON.stringify(site);
 			strings = availableStrings;
 			selectedIndex = availableStrings[0]?.stringIndex ?? 0;
 			await loadDevice();
@@ -70,6 +73,7 @@
 			]);
 			if (version !== selectionVersion) return;
 			device = { ...emptyBmsDeviceProfile(), ...(asset.profile ?? {}) };
+			savedDeviceForm = JSON.stringify(device);
 			history = points;
 			telemetry = live;
 			deviceReady = true;
@@ -97,8 +101,10 @@
 				index ? listBmsAssetSohHistory(index) : Promise.resolve([])
 			]);
 			site = { ...emptyBmsSiteProfile(), ...(savedSite.profile ?? {}) };
+			savedSiteForm = JSON.stringify(site);
 			if (index === Number(selectedIndex)) {
 				device = { ...emptyBmsDeviceProfile(), ...(savedDevice?.profile ?? {}) };
+				savedDeviceForm = JSON.stringify(device);
 				history = savedHistory;
 			}
 			notice = index ? 'Site and device information saved to the BMS database.' : 'Site information saved to the BMS database.';
@@ -110,7 +116,8 @@
 	}
 	const fmt = (value: unknown, digits = 2) => value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : 'N/A';
 </script>
-<section class="page"><div class="head"><div><h2><ClipboardList size={23}/>Asset Management</h2><p>Ownership, installation, technical configuration and battery test history.</p></div><button class="primary" onclick={save} disabled={saving || loading || loadingDevice || !ready || !deviceReady || !hasBmsSession()}><Save size={16}/>{saving ? 'Saving…' : 'Save'}</button></div>{#if loading}<div class="notice">Loading saved Asset Management data…</div>{/if}{#if loadingDevice}<div class="notice">Loading selected string profile…</div>{/if}{#if notice}<div class="notice"><Check size={16}/>{notice}</div>{/if}{#if error}<div class="error">{error}</div>{/if}
+<section class="page" data-idle-return-blocked={saving || (ready && savedSiteForm !== JSON.stringify(site))
+	|| (deviceReady && !!selectedIndex && savedDeviceForm !== JSON.stringify(device))}><div class="head"><div><h2><ClipboardList size={23}/>Asset Management</h2><p>Ownership, installation, technical configuration and battery test history.</p></div><button class="primary" onclick={save} disabled={saving || loading || loadingDevice || !ready || !deviceReady || !hasBmsSession()}><Save size={16}/>{saving ? 'Saving…' : 'Save'}</button></div>{#if loading}<div class="notice">Loading saved Asset Management data…</div>{/if}{#if loadingDevice}<div class="notice">Loading selected string profile…</div>{/if}{#if notice}<div class="notice"><Check size={16}/>{notice}</div>{/if}{#if error}<div class="error">{error}</div>{/if}
 	<div class="wide shared"><Panel title="Site information — shared by all devices"><div class="grid shared-grid"><Field label="Owner" bind:value={site.owner}/><Field label="Operational team" bind:value={site.operationalTeam}/><Field label="Substation" bind:value={site.substation}/><Field label="Geographic coordinates" bind:value={site.coordinates}/><Field label="MAXiCom serial number" bind:value={site.maxicomSerial}/></div></Panel></div>
 	<section class="device-records"><div><strong>Battery string records</strong><span>Select a string to edit only its device-specific information.</span></div><label>String ID<select bind:value={selectedIndex} disabled={saving || loading} onchange={() => void loadDevice()}><option value={0}>No string selected</option>{#each strings as s}<option value={s.stringIndex}>{s.id}</option>{/each}</select></label>{#if !hasBmsSession()}<span>Sign in to load saved profiles</span>{/if}</section>
 	<div class="two"><Panel title="Battery identity"><div class="grid"><Field label="DC level" bind:value={device.dcLevel}/><Field label="Battery bank / string ID" bind:value={device.batteryBankId}/></div></Panel><Panel title="Technical"><div class="grid"><Field label="Manufacturer" bind:value={device.manufacturer}/><label>Technologies<select bind:value={device.technology}><option value="">Select technology</option><option>AGM</option><option>GEL</option></select></label><Field label="Rated voltage" bind:value={device.normalVoltage}/><Read label="Capacity (Ah)" value={`${fmt(selected?.ratedCapacity)} Ah`}/><Read label="Cell / block count per string" value={selected?.cellQty??'N/A'}/></div></Panel></div>

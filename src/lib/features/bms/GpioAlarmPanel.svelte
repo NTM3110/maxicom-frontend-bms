@@ -50,7 +50,9 @@
     onMount(() => { void request(getGpioStatus); });
 </script>
 
-<section class="panel">
+<section class="panel" data-idle-return-blocked={busy || (!!gpio && (
+    mode !== gpio.activeMode || first !== (gpio.strings?.['1']?.alarmValue ?? 1)
+    || second !== (gpio.strings?.['2']?.alarmValue ?? 1)))}>
     <PanelHead icon={HardDrive} title="GPIO Alarm / UART3" text="IO0 (GPIO33) and IO1 (GPIO32) share pins with UART3." />
     <div class="body">
         {#if error}<p role="alert" class="error">{error}</p>{/if}

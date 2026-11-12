@@ -21,7 +21,10 @@
 	onMount(()=>{void load()});
 </script>
 
-<section class="panel">
+<section class="panel" data-idle-return-blocked={saving || (!!serverState && (
+	enabled !== serverState.enabled || transport !== serverState.transport || unitId !== serverState.unitId
+	|| bindAddress !== serverState.bindAddress || tcpPort !== serverState.tcpPort
+	|| serialPortId !== (serverState.serialPortId ?? '')))}>
 	<header><div class="title"><span><Server size={18}/></span><div><h3>BMS Modbus Server</h3><p>Expose the compact read-only FC4 register map over TCP or Serial RTU.</p></div></div>{#if serverState}<b class:active={serverState.runtimeState==='ACTIVE'} class:error-state={serverState.runtimeState==='ERROR'}>{serverState.runtimeState.replace('_',' ')}</b>{/if}</header>
 	{#if loading}<div class="message">Loading authoritative server configuration…</div>{:else}
 		<div class="body">

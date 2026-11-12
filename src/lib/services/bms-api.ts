@@ -308,6 +308,8 @@ export const DEFAULT_TA_SCAN_TIMEOUT_MS = 200;
 
 export function startIrTask(action:'activate'|'scan',bridgeId:string,startId:number,endId:number,loops=1,moduleRestMs=0,responseTimeoutMs=DEFAULT_TA_SCAN_TIMEOUT_MS,session?:1|2){return bmsRpc<IrTaskStatus>(action==='activate'?'bms.tools.maintenance.irActivate':'bms.tools.maintenance.irScan',{bridgeId,startId,endId,...(session===undefined?{}:{session}),...(action==='scan'?{loops,moduleRestMs,responseTimeoutMs}:{})});}
 export function stopMaintenanceTask<T extends IrTaskStatus|TcTaskStatus|AddressTaskStatus>(session?:1|2){return bmsRpc<T>('bms.tools.maintenance.stop',session===undefined?{}:{session});}
+export function getBmsIdleReturnSettings(){return bmsRpc<import('./bms-idle-return').IdleReturnSettings>('bms.tools.maintenance.idleReturn.get',{});}
+export function saveBmsIdleReturnSettings(settings:import('./bms-idle-return').IdleReturnSettings){return bmsRpc<import('./bms-idle-return').IdleReturnSettings>('bms.tools.maintenance.idleReturn.save',settings);}
 export function startTcTask(action:'read-range'|'write-range'|'read-current'|'calibrate',bridgeId:string,value?:number){return bmsRpc<TcTaskStatus>('bms.tools.maintenance.tc',{bridgeId,action:`tc-${action}`,...(value===undefined?{}:{value})});}
 export function startAddressChangeTask(bridgeId:string,moduleType:'TA'|'TC',oldId:number,newId:number){return bmsRpc<AddressTaskStatus>('bms.tools.maintenance.addressChange',{bridgeId,moduleType,oldId,newId});}
 export function getGpioStatus(){return bmsRpc<GpioStatus>('bms.tools.maintenance.gpio',{action:'status'});}

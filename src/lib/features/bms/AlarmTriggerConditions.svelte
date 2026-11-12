@@ -95,7 +95,7 @@
     }
 </script>
 
-<section class="page">
+<section class="page" data-idle-return-blocked={saving || dirty}>
     <header class="page-head"><div><h2><SlidersHorizontal size={23} />Trigger Conditions</h2><p>One alarm policy per battery string. Changes are applied by the device.</p></div></header>
     <div class="toolbar">
         <label>String<select bind:value={stringKey} onchange={() => void load()} disabled={loading || saving || !strings.length}>{#if !strings.length}<option value="">No strings available</option>{/if}{#each strings as item}<option value={item.id}>{item.id}</option>{/each}</select></label>

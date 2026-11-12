@@ -1018,7 +1018,7 @@
 	}
 </script>
 
-<section class="page">
+<section class="page" data-idle-return-blocked={mutating || !!pendingDangerAction || redoConfirmation || workflowOpen || baselinePreviewOpen}>
 	{#if !baselinePreviewOpen}<header class="page-head">
 		<div>
 			<h2><ClipboardList size={25} />Calibration Event</h2>

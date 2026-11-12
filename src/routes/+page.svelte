@@ -10,6 +10,7 @@
 	import DischargeCalibrationPage from '$lib/features/bms/DischargeCalibrationPage.svelte';
 	import AlertsPage from '$lib/features/bms/AlertsPage.svelte';
 	import MaintenancePage from '$lib/features/bms/MaintenancePage.svelte';
+	import { watchIdleReturn, type IdleReturnSettings } from '$lib/services/bms-idle-return';
 	import NtpServerPage from '$lib/features/bms/NtpServerPage.svelte';
 	import BmsModbusServerPage from '$lib/features/bms/BmsModbusServerPage.svelte';
 	import SystemInfoPage from '$lib/features/system/SystemInfoPage.svelte';
@@ -22,7 +23,7 @@
 	import { getDefaultItem, getNavigationForConfig, loadDeviceConfig, type DeviceConfig } from '$lib/device-config';
 	import { accountItem, navigationGroups, type NavigationItem } from '$lib/navigation';
 	import { currentAppUser, signOutApp, type AppUser } from '$lib/services/app-auth';
-	import { BMS_SESSION_EXPIRED_MESSAGE, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, logoutBms } from '$lib/services/bms-api';
+	import { BMS_SESSION_EXPIRED_MESSAGE, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, getBmsIdleReturnSettings, logoutBms } from '$lib/services/bms-api';
 
 	let sidebarCollapsed = $state(false);
 	let compactViewport = $state(false);
@@ -37,6 +38,36 @@
 	let alertsStringKey = $state('');
 	let calibrationEventId = $state(0);
 	let applianceTime = $state('');
+	let idleReturn = $state<IdleReturnSettings | null>(null);
+	let monitoringOverviewRevision = $state(0);
+
+	$effect(() => {
+		bmsSessionRevision;
+		if (deviceConfig?.device.product !== 'bms' || !currentUser) {
+			idleReturn = null;
+			return;
+		}
+		let active = true;
+		void getBmsIdleReturnSettings().then((value) => { if (active) idleReturn = value; })
+			.catch(() => { if (active) idleReturn = null; });
+		return () => { active = false; };
+	});
+
+	$effect(() => {
+		if (!idleReturn?.enabled || !currentUser) return;
+		return watchIdleReturn(idleReturn.minutes,
+			() => !!document.querySelector('dialog[open], [aria-modal="true"], [data-idle-return-blocked="true"]'),
+			() => {
+				const monitoring = visibleGroups.flatMap((group) => group.items)
+					.find((item) => item.id === 'health-monitor_bms');
+				if (!monitoring) return;
+				if (activeItem.id !== monitoring.id || document.querySelector('[data-monitoring-detail="true"]')) {
+					monitoringOverviewRevision += 1;
+					selectItem(monitoring);
+				}
+			});
+	});
+
 	let visibleGroups = $derived(deviceConfig ? getNavigationForConfig(deviceConfig) : navigationGroups);
 	let effectiveSidebarCollapsed = $derived(sidebarCollapsed || compactViewport);
 
@@ -137,6 +168,7 @@
         loginReason = '';
         currentUser = user;
         bmsSessionRevision += 1;
+		if (deviceConfig?.device.product === 'bms') activeItem = getDefaultItem(deviceConfig);
     }
 
 	function handleSignOut() {
@@ -201,7 +233,7 @@
 		<main class="content" aria-label="Application content">
 			{#key bmsSessionRevision}
 			{#if activeItem.id === 'health-monitor_bms'}
-				<BmsDashboardPage onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} />
+				{#key monitoringOverviewRevision}<BmsDashboardPage onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} />{/key}
 			{:else if activeItem.id === 'health-monitor_hybrid'}
 				<RtsStatusPage config={deviceConfig} />
 			{:else if activeItem.id === 'battery-strings'}
@@ -235,7 +267,7 @@
 			{:else if activeItem.id === 'alerts'}
 				{#key alertsStringKey}<AlertsPage initialStringKey={alertsStringKey} />{/key}
 			{:else if activeItem.id === 'maintenance'}
-				<MaintenancePage />
+				<MaintenancePage {idleReturn} onIdleReturnSaved={(value) => idleReturn = value} />
 			{:else if activeItem.id === 'ntp-server'}
 				<NtpServerPage />
 			{:else if activeItem.id === 'account'}
