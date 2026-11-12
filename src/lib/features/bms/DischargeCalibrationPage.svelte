@@ -819,7 +819,25 @@
 		finally { mutating = false; }
 	}
 
-	async function mutateRealInitialBaselineProcess(type: string, complete: boolean) {
+	const confirmableProcesses = new Set([
+		'BOOST_CHARGE_TO_VBOOST', 'FLOAT_SETTLEMENT_TO_VFLOAT', 'COOL_DOWN_TO_AMBIENT',
+		'RECOVERY_CHARGE_TO_VBOOST', 'RECOVERY_FLOAT_STABILIZATION'
+	]);
+	let manualCompletionProcess = $derived(
+		currentStage?.state === 'ACTIVE' && event?.status === 'ACTIVE'
+			? event.processes.find((process) => process.calibrationStageId === currentStage?.calibrationStageId
+				&& process.state === 'ACTIVE' && confirmableProcesses.has(process.type))
+			: undefined
+	);
+
+	async function confirmProcessCompletion() {
+		if (!manualCompletionProcess || mutating) return;
+		const type = manualCompletionProcess.type;
+		if (!confirm('Finish this process and save the latest valid battery measurements as evidence?')) return;
+		await mutateRealInitialBaselineProcess(type, true, 'OPERATOR_CONFIRMED');
+	}
+
+	async function mutateRealInitialBaselineProcess(type: string, complete: boolean, reason?: string) {
 		if (!event || !currentStage || mutating) return;
 		const process = event.processes.find((item) => item.type === type && item.calibrationStageId === currentStage.calibrationStageId);
 		if (!process || (!complete && process.state !== 'NOT_STARTED') || (complete && process.state !== 'ACTIVE')) return;
@@ -827,7 +845,7 @@
 		mutating = true; error = '';
 		try {
 			applyEvent(complete
-				? await completeCalibrationProcess(event.calibrationEventId, currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion)
+				? await completeCalibrationProcess(event.calibrationEventId, currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion, reason)
 				: await startCalibrationProcess(event.calibrationEventId, currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion));
 		} catch (cause) { await recoverAfterMutationFailure(cause, previous); }
 		finally { mutating = false; }
@@ -1029,6 +1047,14 @@
 
 	{#if error}<div class="banner error"><AlertTriangle size={18} /><span>{error}</span></div>{/if}
 	{#if notice}<div class="banner notice"><CheckCircle2 size={18} /><span>{notice}</span></div>{/if}
+
+	{#if workflowOpen && manualCompletionProcess}
+		<div class="section-head">
+			<button type="button" class="secondary" disabled={mutating} onclick={confirmProcessCompletion}>
+				Finish current process manually
+			</button>
+		</div>
+	{/if}
 
 
 	{#if !workflowOpen && !reportOpen && !baselinePreviewOpen}
