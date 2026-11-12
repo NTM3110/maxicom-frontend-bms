@@ -310,7 +310,12 @@ export function completeCalibrationProcess(calibrationEventId:number,calibration
 export function confirmCalibrationDischargeStopped(calibrationEventId:number,calibrationStageId:number,calibrationProcessId:number,expectedEventVersion:number){return bmsRpc<CalibrationEventDetail>('bms.calibration.confirmDischargeStopped',{calibrationEventId,calibrationStageId,calibrationProcessId,expectedEventVersion});}
 
 export type EmailSettings={enabled:boolean;host:string;port:number;security:'plain'|'starttls'|'tls';username:string;passwordConfigured:boolean;senderAddress:string;senderName:string;recipients:string[];categories:string[];sendRecovery:boolean;reminderMinutes:number};
-export type EmailDeliveryStatus={eventKey:string;active:boolean;lastSentAt:number;lastDeliveryStatus:string;updatedAt:number};
+export type EmailDeliveryStatus = {
+    eventKey: string; active: boolean; lastSentAt: number; lastDeliveryStatus: string; updatedAt: number;
+    occurrenceId?: string; stringKey?: string; alarmType?: string; cellIndex?: number | null;
+    recipient?: string; kind?: string; attempts?: number; nextAttemptAt?: number | null;
+    reminderDueAt?: number | null; errorCode?: string | null;
+};
 export function getEmailSettings(){return bmsRpc<EmailSettings>('bms.email.get');}
 export function saveEmailSettings(settings:EmailSettings,password?:string){const{passwordConfigured:_,...payload}=settings;return bmsRpc<EmailSettings>('bms.email.save',{...payload,...(password===undefined?{}:{password})});}
 export async function testEmail(subject:string,body:string){const r=await bmsRpc<{message?:unknown}>('bms.email.test',{subject,body});if(typeof r.message!=='string')throw new Error('OpenEMS returned an invalid test-email response.');return r.message;}
