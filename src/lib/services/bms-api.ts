@@ -86,6 +86,16 @@ export async function authenticateBms(username: string, password: string): Promi
 export async function getBmsPrincipal(): Promise<BmsPrincipal> {
     return principalFromResponse(await bmsRpc<Partial<BmsPrincipal>>('platformAuthenticateWithToken', {}));
 }
+export type BmsManagedAccount = { id: string; username: string; name: string; enabled: boolean; roles: string[] };
+export async function listBmsAccounts() {
+    return (await bmsRpc<{ accounts: BmsManagedAccount[] }>('platformAccounts.list', {})).accounts;
+}
+export function createBmsAccount(input: { username: string; name: string; password: string; roles: string[] }) {
+    return bmsRpc<BmsManagedAccount>('platformAccounts.create', input);
+}
+export function updateBmsAccount(input: Pick<BmsManagedAccount, 'id' | 'enabled' | 'roles'>) {
+    return bmsRpc<BmsManagedAccount>('platformAccounts.update', input);
+}
 export async function logoutBms(){const current=bmsSessionToken();try{if(current)await openemsRpc('platformLogout',{token:current});}finally{if(browser&&bmsSessionToken()===current)sessionStorage.removeItem(TOKEN_KEY);}}
 export type BmsKeyboardAction='normal'|'dialer'|'hide';
 export async function notifyBmsKeyboard(action:BmsKeyboardAction,timeoutMs=1000){const current=bmsSessionToken();if(!current){if(action!=='normal')return;await openemsRpc('bms.tools.keyboard',{action},timeoutMs);return;}await openemsRpc('bms.tools.keyboard',{token:current,action},timeoutMs);}

@@ -279,7 +279,7 @@
 			{:else if activeItem.id === 'ntp-server'}
 				<NtpServerPage />
 			{:else if activeItem.id === 'account'}
-				<AccountWorkspace config={deviceConfig} />
+				<AccountWorkspace config={deviceConfig} canManageAccounts={currentUser.roles?.includes('PLATFORM_ADMIN')} />
 			{:else}
 				<div class="content-toolbar">
 					<div><h2>{activeItem.label}</h2><p>Content is being migrated from the existing MAXiCom applications.</p></div>

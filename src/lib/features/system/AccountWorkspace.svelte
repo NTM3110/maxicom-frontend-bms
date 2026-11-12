@@ -1,12 +1,14 @@
 <script lang="ts">
 	import type { DeviceConfig } from '$lib/device-config';
 	import BmsAccountPage from '$lib/features/bms/BmsAccountPage.svelte';
+	import BmsAccountAdminPanel from '$lib/features/bms/BmsAccountAdminPanel.svelte';
 	import RtsAccountPage from '$lib/features/rts/RtsAccountPage.svelte';
-	let {config}:{config:DeviceConfig|null}=$props();
+	let {config, canManageAccounts = false}:{config:DeviceConfig|null; canManageAccounts?: boolean}=$props();
 	let profile=$state<'bms'|'rts'>('bms');
 </script>
 {#if config?.device.product === 'bms'}
 	<BmsAccountPage />
+	{#if canManageAccounts}<BmsAccountAdminPanel />{/if}
 {:else if config?.device.product === 'rts'}
 	<RtsAccountPage {config} />
 {:else}
