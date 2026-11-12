@@ -30,7 +30,7 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 	{
 		label: 'MONITORING & OPERATIONS',
 		items: [
-			{ id: 'health-monitor_bms', label: 'Health Monitor', icon: CircleGauge },
+			{ id: 'health-monitor_bms', label: 'Battery Monitoring', icon: CircleGauge },
 			{ id: 'health-monitor_hybrid', label: 'Health Monitor', icon: Activity },
 			{ id: 'hybrid-controller', label: 'Hybrid Controller', icon: SlidersHorizontal },
 			{ id: 'calibration', label: 'Calibration Event', icon: ChartNoAxesCombined },
@@ -40,7 +40,7 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 	{
 		label: 'DEVICE CONFIGURATION',
 		items: [
-			{ id: 'battery-strings', label: 'Battery Strings', icon: BatteryCharging },
+			{ id: 'battery-strings', label: 'Battery String Setup', icon: BatteryCharging },
 			{ id: 'inverters', label: 'Inverters', icon: Gauge },
 			{ id: 'meters', label: 'Meters', icon: Activity },
 			{ id: 'data-loggers', label: 'Data Loggers', icon: Database },

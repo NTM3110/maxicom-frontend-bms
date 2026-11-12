@@ -120,7 +120,7 @@
 <section class="strings-page">
 	<div class="page-title-row">
 		<div>
-			<div class="title"><span class="title-icon"><BatteryCharging size={22} /></span><h2>Battery Strings</h2></div>
+			<div class="title"><span class="title-icon"><BatteryCharging size={22} /></span><h2>Battery String Setup</h2></div>
 			<p>Configure battery strings and cell properties. Alarm policies are in Alarm → Trigger Conditions.</p>
 		</div>
 		<button class="primary-button" type="button" onclick={openAdd}><Plus size={18} /> Add string</button>
