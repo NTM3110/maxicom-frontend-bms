@@ -355,6 +355,20 @@ export const DEFAULT_TA_SCAN_TIMEOUT_MS = 200;
 
 export function startIrTask(action:'activate'|'scan',bridgeId:string,startId:number,endId:number,loops=1,moduleRestMs=0,responseTimeoutMs=DEFAULT_TA_SCAN_TIMEOUT_MS,session?:1|2){return bmsRpc<IrTaskStatus>(action==='activate'?'bms.tools.maintenance.irActivate':'bms.tools.maintenance.irScan',{bridgeId,startId,endId,...(session===undefined?{}:{session}),...(action==='scan'?{loops,moduleRestMs,responseTimeoutMs}:{})});}
 export function stopMaintenanceTask<T extends IrTaskStatus|TcTaskStatus|AddressTaskStatus>(session?:1|2){return bmsRpc<T>('bms.tools.maintenance.stop',session===undefined?{}:{session});}
+export type BmsExportRetention = {
+    enabled: boolean; days: number; nextRunAt: string | null; lastRunAt: string | null;
+    expiredCount: number; deleted: number; skipped: number; failed: number;
+    files: Array<{ filename: string; stringIndex: number; format: string; createdAt: string; bytes: number; expired: boolean }>;
+};
+export function getBmsExportRetention() {
+    return bmsRpc<BmsExportRetention>('bms.tools.maintenance.exports.get', {});
+}
+export function saveBmsExportRetention(enabled: boolean, days: number) {
+    return bmsRpc<BmsExportRetention>('bms.tools.maintenance.exports.save', { enabled, days });
+}
+export function deleteExpiredBmsExports() {
+    return bmsRpc<BmsExportRetention>('bms.tools.maintenance.exports.deleteExpired', { confirmed: true });
+}
 export function getBmsIdleReturnSettings(){return bmsRpc<import('./bms-idle-return').IdleReturnSettings>('bms.tools.maintenance.idleReturn.get',{});}
 export function saveBmsIdleReturnSettings(settings:import('./bms-idle-return').IdleReturnSettings){return bmsRpc<import('./bms-idle-return').IdleReturnSettings>('bms.tools.maintenance.idleReturn.save',settings);}
 export function startTcTask(action:'read-range'|'write-range'|'read-current'|'calibrate',bridgeId:string,value?:number){return bmsRpc<TcTaskStatus>('bms.tools.maintenance.tc',{bridgeId,action:`tc-${action}`,...(value===undefined?{}:{value})});}
