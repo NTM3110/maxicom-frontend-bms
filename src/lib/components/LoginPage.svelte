@@ -66,7 +66,7 @@
 				</button>
 			</form>
 
-			<p class="default-account">Default account: <span>admin / admin</span></p>
+			{#if config?.device.product === 'rts'}<p class="default-account">Default account: <span>admin / admin</span></p>{/if}
 			<footer>© 2026 AT Energy JSC.</footer>
 		</div>
 	</section>

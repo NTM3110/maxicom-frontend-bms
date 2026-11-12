@@ -22,8 +22,8 @@
 	import RtsStatusPage from '$lib/features/rts/RtsStatusPage.svelte';
 	import { getDefaultItem, getNavigationForConfig, loadDeviceConfig, type DeviceConfig } from '$lib/device-config';
 	import { accountItem, navigationGroups, type NavigationItem } from '$lib/navigation';
-	import { currentAppUser, signOutApp, type AppUser } from '$lib/services/app-auth';
-	import { BMS_SESSION_EXPIRED_MESSAGE, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, getBmsIdleReturnSettings, logoutBms } from '$lib/services/bms-api';
+	import { currentAppUser, saveBmsAppUser, signOutApp, type AppUser } from '$lib/services/app-auth';
+	import { BMS_SESSION_EXPIRED_MESSAGE, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, getBmsIdleReturnSettings, getBmsPrincipal, logoutBms } from '$lib/services/bms-api';
 
 	let sidebarCollapsed = $state(false);
 	let compactViewport = $state(false);
@@ -129,12 +129,20 @@
 			currentUser = null;
 			userMenuOpen = false;
 		});
-		void loadDeviceConfig().then((config) => {
+		void loadDeviceConfig().then(async (config) => {
 			deviceConfig = config;
 			activeItem = getDefaultItem(config);
-			currentUser = currentAppUser();
-			if (currentUser && config.device.product !== 'rts' && !hasBmsSession()) expireBmsSession(null);
-			authReady = true;
+			const cached = currentAppUser();
+			try {
+				if (config.device.product === 'rts') currentUser = cached;
+				else if (hasBmsSession()) currentUser = saveBmsAppUser(await getBmsPrincipal(), cached?.signedInAt);
+				else if (cached) expireBmsSession(null);
+			} catch (cause) {
+				currentUser = null;
+				loginReason = cause instanceof Error ? cause.message : 'Unable to verify the BMS session.';
+			} finally {
+				authReady = true;
+			}
 		});
 
 		const media = window.matchMedia('(max-width: 900px)');

@@ -69,7 +69,23 @@ export async function platformReady(){
 		return response.ready===true;
 	}
 }
-export async function authenticateBms(username:string,password:string){const response=await openemsRpc<{token?:unknown}>('platformAuthenticate',{username,password});if(typeof response.token!=='string'||!response.token)throw new Error('The platform returned an invalid session token.');sessionStorage.setItem(TOKEN_KEY,response.token);sessionInvalidated=false;return response.token;}
+export type BmsPrincipal = { username: string; roles: string[] };
+function principalFromResponse(response: Partial<BmsPrincipal>): BmsPrincipal {
+    if (typeof response.username !== 'string' || !response.username || !Array.isArray(response.roles)
+        || response.roles.some(role => typeof role !== 'string')) throw new Error('The platform returned an invalid account.');
+    return { username: response.username, roles: response.roles };
+}
+export async function authenticateBms(username: string, password: string): Promise<BmsPrincipal> {
+    const response = await openemsRpc<Partial<BmsPrincipal> & { token?: unknown }>('platformAuthenticate', { username, password });
+    if (typeof response.token !== 'string' || !response.token) throw new Error('The platform returned an invalid session token.');
+    const principal = principalFromResponse(response);
+    sessionStorage.setItem(TOKEN_KEY, response.token);
+    sessionInvalidated = false;
+    return principal;
+}
+export async function getBmsPrincipal(): Promise<BmsPrincipal> {
+    return principalFromResponse(await bmsRpc<Partial<BmsPrincipal>>('platformAuthenticateWithToken', {}));
+}
 export async function logoutBms(){const current=bmsSessionToken();try{if(current)await openemsRpc('platformLogout',{token:current});}finally{if(browser&&bmsSessionToken()===current)sessionStorage.removeItem(TOKEN_KEY);}}
 export type BmsKeyboardAction='normal'|'dialer'|'hide';
 export async function notifyBmsKeyboard(action:BmsKeyboardAction,timeoutMs=1000){const current=bmsSessionToken();if(!current){if(action!=='normal')return;await openemsRpc('bms.tools.keyboard',{action},timeoutMs);return;}await openemsRpc('bms.tools.keyboard',{token:current,action},timeoutMs);}

@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import type { DeviceConfig } from '$lib/device-config';
+import type { BmsPrincipal } from '$lib/services/bms-api';
 
 const APP_SESSION_KEY = 'maxicom-app-session';
 const DEFAULT_USERNAME = 'admin';
@@ -7,7 +8,8 @@ const DEFAULT_PASSWORD_HASH = '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a
 
 export type AppUser = {
 	username: string;
-	role: 'Administrator';
+	role: 'Administrator' | 'Operator' | 'Viewer' | 'Maintenance' | 'User';
+	roles?: string[];
 	signedInAt: number;
 };
 
@@ -48,6 +50,15 @@ export async function signInApp(username: string, password: string, config: Devi
 	return user;
 }
 
+export function saveBmsAppUser(principal: BmsPrincipal, signedInAt = Date.now()): AppUser {
+	const roles = [...principal.roles];
+	const role = roles.includes('PLATFORM_ADMIN') ? 'Administrator' : roles.includes('BMS_OPERATOR') ? 'Operator'
+		: roles.includes('BMS_VIEWER') ? 'Viewer' : roles.includes('MAINTENANCE') ? 'Maintenance' : 'User';
+	const user = { username: principal.username, role, roles, signedInAt } satisfies AppUser;
+	if (browser) sessionStorage.setItem(APP_SESSION_KEY, JSON.stringify(user));
+	return user;
+}
+
 export function currentAppUser(): AppUser | null {
 	if (!browser) return null;
 	const value = sessionStorage.getItem(APP_SESSION_KEY);
@@ -55,6 +66,9 @@ export function currentAppUser(): AppUser | null {
 	try {
 		const user = JSON.parse(value) as Partial<AppUser>;
 		if (typeof user.username !== 'string' || typeof user.signedInAt !== 'number') throw new Error();
+		if (Array.isArray(user.roles) && user.roles.every(role => typeof role === 'string')) {
+			return saveBmsAppUser({ username: user.username, roles: user.roles }, user.signedInAt);
+		}
 		return { username: user.username, role: 'Administrator', signedInAt: user.signedInAt };
 	} catch {
 		sessionStorage.removeItem(APP_SESSION_KEY);

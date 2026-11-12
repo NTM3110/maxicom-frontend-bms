@@ -23,13 +23,13 @@ test('permissions, validation and transport errors preserve session',async()=>{
  const f=fixture();await assert.rejects(f.api.openemsRpc('read',{token:'old'},5),/did not respond/);assert.equal(f.api.bmsSessionToken(),'old');
 });
 test('late rejection cannot invalidate new login, subsequent calls use new token',async()=>{
- const f=fixture(),old=assert.rejects(f.api.listBmsStrings());await ready();const login=f.api.authenticateBms('admin','secret');await ready();f.respond(f.requests[1],{result:{token:'new'}});await login;f.respond(f.requests[0],{error:{message:'BMS session is invalid or expired'}});await old;assert.equal(f.api.bmsSessionToken(),'new');assert.ok(f.storage.has('maxicom-app-session'));
+ const f=fixture(),old=assert.rejects(f.api.listBmsStrings());await ready();const login=f.api.authenticateBms('admin','secret');await ready();f.respond(f.requests[1],{result:{token:'new',username:'admin',roles:['PLATFORM_ADMIN']}});await login;f.respond(f.requests[0],{error:{message:'BMS session is invalid or expired'}});await old;assert.equal(f.api.bmsSessionToken(),'new');assert.ok(f.storage.has('maxicom-app-session'));
  const next=f.api.listBmsStrings();await ready();assert.equal(f.requests[2].params.token,'new');f.respond(f.requests[2],{result:{strings:[]}});await next;
 });
 test('login awaits backend, propagates error and keeps RTS local auth',async()=>{
  const f=fixture(),login={};let resolveAuth,rejectAuth,calls=0,signedOut=0;
- f.compile('../src/lib/services/application-login.ts',login,name=>name.endsWith('/app-auth')?{signInApp:async()=>({username:'admin'}),signOutApp:()=>signedOut++}:{authenticateBms(){calls++;return new Promise((resolve,reject)=>{resolveAuth=resolve;rejectAuth=reject})}});
- let completed=false;const pending=login.signInApplication('admin','secret',{device:{product:'bms'}}).then(()=>completed=true);await ready();assert.equal(completed,false);resolveAuth('new');await pending;assert.equal(completed,true);
+ f.compile('../src/lib/services/application-login.ts',login,name=>name.endsWith('/app-auth')?{saveBmsAppUser:user=>user,signInApp:async()=>({username:'admin'}),signOutApp:()=>signedOut++}:{clearBmsSession(){},authenticateBms(){calls++;return new Promise((resolve,reject)=>{resolveAuth=resolve;rejectAuth=reject})}});
+ let completed=false;const pending=login.signInApplication('admin','secret',{device:{product:'bms'}}).then(()=>completed=true);await ready();assert.equal(completed,false);resolveAuth({username:'operator',roles:['BMS_OPERATOR']});await pending;assert.equal(completed,true);
  const failed=assert.rejects(login.signInApplication('admin','bad',{device:{product:'bms'}}),/Invalid username/);await ready();rejectAuth(new Error('Invalid username or password'));await failed;assert.equal(signedOut,1);
  await login.signInApplication('admin','secret',{device:{product:'rts'}});assert.equal(calls,2);
 });
