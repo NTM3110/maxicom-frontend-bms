@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { BatteryCharging, History, Maximize2, Minimize2 } from '@lucide/svelte';
+	import { BatteryCharging, Download, History, Maximize2, Minimize2 } from '@lucide/svelte';
 	import { countActiveAlarms } from '$lib/services/bms-alarm-summary';
 	import BmsActiveCalibrationStatus from './BmsActiveCalibrationStatus.svelte';
 	import BmsLiveCellChart from './BmsLiveCellChart.svelte';
-	import { type BmsAlarmOccurrence, type BmsCellTelemetry, type BmsDashboardItem, type CalibrationEventDetail } from '$lib/services/bms-api';
+	import { downloadCurrentBmsMeasurement, type BmsAlarmOccurrence, type BmsCellTelemetry, type BmsDashboardItem, type CalibrationEventDetail } from '$lib/services/bms-api';
 
 	type CellMode='voltage'|'temperature'|'soc';
 	type AlarmMetric = { label: string; unit?: string; measurement?: 'voltage' | 'temperature' | 'resistance' };
@@ -16,6 +16,21 @@
 	};
 	let { item, calibration = null, alarmOccurrences = null, onOpenCalibration = () => undefined, onOpenAlerts = () => undefined, onOpenHistory, expanded = false, onToggleExpanded = () => undefined }: { item:BmsDashboardItem; calibration?:CalibrationEventDetail|null; alarmOccurrences?:BmsAlarmOccurrence[]|null; onOpenCalibration?:()=>void; onOpenAlerts?:()=>void; onOpenHistory?:()=>void; expanded?:boolean; onToggleExpanded?:()=>void }=$props();
 	let tab=$state<CellMode>('voltage');
+	let exportFormat = $state<'XLSX' | 'PDF'>('XLSX');
+	let exporting = $state(false);
+	let exportError = $state('');
+	async function exportCurrent() {
+		if (exporting) return;
+		exportError = '';
+		exporting = true;
+		try {
+			await downloadCurrentBmsMeasurement(item.config.stringIndex, exportFormat);
+		} catch (cause) {
+			exportError = cause instanceof Error ? cause.message : 'Unable to export the current measurements.';
+		} finally {
+			exporting = false;
+		}
+	}
 	let stringLabel = $derived(`ID${item.config.stringIndex}`);
 	let summary = $derived(item.telemetry.summary);
 	let cells=$derived.by(()=>{
@@ -99,10 +114,21 @@
 	function channelAvailable(input:number|null){return item.telemetry.active&&!item.telemetry.calculation.snapshotStale&&input!==null}
 </script>
 
-<article class="string-panel">
+<article class="string-panel" data-idle-return-blocked={exporting}>
 	<header class="string-head" class:has-calibration={calibration !== null}>
 		<div class="string-title"><span class="string-icon"><BatteryCharging size={18}/></span><div><div class="title-line"><h2>{stringLabel}</h2><span>{dcLevel}</span></div><p>{item.config.cellBrand || 'Unknown brand'} · {item.config.cellModel || 'Unknown model'}</p></div></div>
-		<div class="head-actions">{#if expanded && onOpenHistory}
+		<div class="head-actions">{#if expanded}
+			<label class="export-format">
+				<span class="sr-only">Current measurement export format</span>
+				<select bind:value={exportFormat} disabled={exporting}>
+					<option value="XLSX">Excel</option>
+					<option value="PDF">PDF</option>
+				</select>
+			</label>
+			<button type="button" onclick={exportCurrent} disabled={exporting}><Download size={16} />
+				{exporting ? 'Exporting…' : 'Export current data'}
+			</button>
+		{/if}{#if expanded && onOpenHistory}
 			<button type="button" onclick={onOpenHistory}><History size={16} /> History</button>
 		{/if}<button type="button" title={expanded?"Minimize string details":"Expand string details"} aria-label={`${expanded?'Minimize':'Expand'} ${stringLabel} details`} aria-expanded={expanded} aria-controls={`string-details-${item.config.id}`} onclick={onToggleExpanded}>{#if expanded}<Minimize2 size={18}/>{:else}<Maximize2 size={18}/>{/if}</button></div>
 		{#if calibration}
@@ -110,6 +136,7 @@
 		{/if}
 	</header>
 
+	{#if exportError}<p class="export-error" role="alert">{exportError}</p>{/if}
 	<section class="status-panel">
 		<header><h3>String status</h3>{#if stringTone==='alarm'}<button type="button" class="overall-status alarm" aria-label={`View ${alarmCount} ${alarmStateUncertain?'last known active':'active'} alarm${alarmCount===1?'':'s'} for ${stringLabel}`} onclick={(event)=>{event.stopPropagation();onOpenAlerts()}}><i></i>{alarmCount} {alarmStateUncertain?'last known active':'active'} alarm{alarmCount===1?'':'s'}</button>{:else}<span class={`overall-status ${stringTone}`}><i></i>{stringTone==='unknown'?'Alarm status unavailable':stringTone==='offline'?'No telemetry':'Live API'}</span>{/if}</header>
 		<div class="status-channels">
@@ -210,6 +237,10 @@
 </article>
 
 <style>
+	.export-format select { height:40px; padding:0 9px; border:1px solid #d6dfeb; border-radius:7px; background:white; color:#40516b; }
+	.export-error { margin:0; padding:10px 14px; color:#a5342c; background:#fff3f2; }
+	.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
 	.string-panel{container-type:inline-size;min-width:0;overflow:hidden;border:1px solid #dfe6f0;border-radius:13px;background:#fff;box-shadow:0 7px 22px rgba(35,54,89,.045)}
 	.string-head {
 		display: grid;
