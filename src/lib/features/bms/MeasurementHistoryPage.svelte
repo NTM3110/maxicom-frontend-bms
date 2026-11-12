@@ -3,7 +3,7 @@
     import { ArrowLeft, ChevronLeft, ChevronRight, Download, Eye, RefreshCw } from '@lucide/svelte';
     import { hasBmsSession, listBmsStrings, type BatteryString } from '$lib/services/bms-api';
     import { downloadMeasurementHistory, getMeasurementHistory, historyRange, historyTime, listMeasurementHistory,
-        MEASUREMENT_FIELDS, MEASUREMENT_QUALITIES, MEASUREMENT_REASONS, monitoringLabel,
+        MEASUREMENT_FIELDS, MEASUREMENT_QUALITIES, MEASUREMENT_REASONS, USED_CONFIG_FIELDS, monitoringLabel,
         type MeasurementDetail, type MeasurementFilters, type MeasurementRecord } from '$lib/services/bms-monitoring-history';
 
     const PAGE_SIZE = 50;
@@ -93,6 +93,21 @@
                         <div><dt><span>{index + 1}.</span> {field.label}</dt><dd>{number(detail.record[field.key], field.digits)} <small>{field.unit}</small></dd>{#if 'cell' in field}<small>Cell {detail.record[field.cell] ?? '—'}</small>{/if}</div>
                     {/each}
                 </dl>
+                <h4>Settings used for this measurement</h4>
+                {#if Object.keys(detail.usedConfig).length}
+                    <dl class="measurements">
+                        {#each USED_CONFIG_FIELDS as field (field.key)}
+                            <div>
+                                <dt>{field.label}</dt>
+                                <dd>{detail.usedConfig[field.key] ?? '—'}
+                                    {#if detail.usedConfig[field.key] != null && field.unit}<small>{field.unit}</small>{/if}
+                                </dd>
+                            </div>
+                        {/each}
+                    </dl>
+                {:else}
+                    <p class="note">No saved configuration is available for this measurement.</p>
+                {/if}
                 <h4>Reasons for saving</h4>
                 <div class="table-scroll"><table class="reason-table"><thead><tr><th>Reason</th><th>Occurrence</th><th>Due</th><th>Observed</th><th>Threshold</th><th>Reference value</th><th>Milestone (Ah)</th></tr></thead><tbody>{#each detail.record.reasons as entry}<tr><td>{monitoringLabel(entry.code)}</td><td>{entry.occurrenceNumber}</td><td>{historyTime(entry.dueAt)}</td><td>{number(entry.observedValue, 3)}</td><td>{number(entry.thresholdValue, 3)}</td><td>{number(entry.referenceValue, 3)}</td><td>{number(entry.milestoneAh, 3)}</td></tr>{/each}</tbody></table></div>
                 <h4>Saved cell evidence {detail.cells.length ? `(${detail.cells.length})` : ''}</h4>

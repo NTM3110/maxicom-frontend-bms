@@ -143,3 +143,16 @@ test('Curve cache follows business ownership and active selection even when a re
     }
     assert.equal(exports.sameCalibrationCurve(curve, null), false);
 });
+
+test('History detail reads the settings supplied for the saved observation', async () => {
+    const { api, requests } = client({ record: sample, cells: [],
+        usedConfig: { rated_resistance_uohm: 500, float_voltage: 2.25, display_name: 'String 2' } });
+    const detail = await api.getMeasurementHistory(42);
+    assert.equal(detail.usedConfig.rated_resistance_uohm, 500);
+    assert.equal(detail.usedConfig.float_voltage, 2.25);
+    assert.equal(detail.usedConfig.display_name, 'String 2');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'bms.monitoring.measurementHistory.get');
+    const legacy = await client({ record: sample, cells: [] }).api.getMeasurementHistory(42);
+    assert.equal(Object.keys(legacy.usedConfig).length, 0);
+});

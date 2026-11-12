@@ -123,7 +123,29 @@ export type MeasurementCell = {
 };
 export type MeasurementFilters = { stringKey?: string; from?: string; to?: string; reason?: string; quality?: string };
 export type MeasurementPage = { records: MeasurementRecord[]; nextCursor: string | null };
-export type MeasurementDetail = { record: MeasurementRecord; cells: MeasurementCell[] };
+export const USED_CONFIG_FIELDS = [
+    { key: 'display_name', label: 'String name', unit: '' },
+    { key: 'string_index', label: 'String index', unit: '' },
+    { key: 'cell_count', label: 'Cell count', unit: '' },
+    { key: 'brand', label: 'Cell brand', unit: '' },
+    { key: 'model', label: 'Cell model', unit: '' },
+    { key: 'capacity_ah', label: 'Rated capacity', unit: 'Ah' },
+    { key: 'rated_resistance_uohm', label: 'Rated resistance', unit: 'µΩ' },
+    { key: 'cutoff_voltage', label: 'Cutoff voltage', unit: 'V/cell' },
+    { key: 'float_voltage', label: 'Float voltage', unit: 'V/cell' },
+    { key: 'boost_voltage', label: 'Boost voltage', unit: 'V/cell' },
+    { key: 'float_voltage_tolerance_v', label: 'Float voltage tolerance', unit: 'V/cell' },
+    { key: 'boost_voltage_tolerance_v', label: 'Boost voltage tolerance', unit: 'V/cell' },
+    { key: 'bridge_id', label: 'Bridge', unit: '' },
+    { key: 'start_ta_unit_id', label: 'First TA address', unit: '' },
+    { key: 'soc_checkpoint_policy', label: 'SoC checkpoint policy', unit: '' }
+] as const;
+
+export type MeasurementDetail = {
+    record: MeasurementRecord;
+    cells: MeasurementCell[];
+    usedConfig: Partial<Record<typeof USED_CONFIG_FIELDS[number]['key'], string | number>>;
+};
 
 function measurementRecord(value: unknown): MeasurementRecord {
     const item = record(value);
@@ -149,7 +171,15 @@ export async function listMeasurementHistory(filters: MeasurementFilters & { cur
 export async function getMeasurementHistory(recordId: number): Promise<MeasurementDetail> {
     const response = record(await bmsRpc('bms.monitoring.measurementHistory.get', { recordId }));
     if (!Array.isArray(response.cells)) throw new BmsBackendError('The backend omitted measurement evidence.');
-    return { record: measurementRecord(response.record), cells: response.cells.map(value => {
+    const settings = response.usedConfig == null ? {} : record(response.usedConfig);
+    const usedConfig: MeasurementDetail['usedConfig'] = {};
+    for (const { key } of USED_CONFIG_FIELDS) {
+        const value = settings[key];
+        if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
+            usedConfig[key] = value;
+        }
+    }
+    return { record: measurementRecord(response.record), usedConfig, cells: response.cells.map(value => {
         const cell = record(value);
         return { cellIndex: requiredNumber(cell.cellIndex, 'cell index'), voltageV: numeric(cell.voltageV), resistanceUohm: numeric(cell.resistanceUohm),
             temperatureC: numeric(cell.temperatureC), socPct: numeric(cell.socPct), sohPct: numeric(cell.sohPct), qualityCode: requiredText(cell.qualityCode, 'cell quality') };
