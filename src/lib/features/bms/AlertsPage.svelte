@@ -7,7 +7,7 @@
     import AlarmHistoryPage from './AlarmHistoryPage.svelte';
     import MeasurementHistoryPage from './MeasurementHistoryPage.svelte';
 
-    let { initialStringKey = '' }: { initialStringKey?: string } = $props();
+    let { initialStringKey = '', canConfigure = true }: { initialStringKey?: string; canConfigure?: boolean } = $props();
     let activeTab = $state<'monitor' | 'conditions' | 'history' | 'measurements' | 'email' | 'gpio'>('monitor');
     let alarmGuide: HTMLDialogElement;
 
@@ -31,11 +31,11 @@
 <section class="workspace">
     <nav class="tabs" aria-label="Alarm workspace">
         <button type="button" aria-pressed={activeTab === 'monitor'} class:active={activeTab === 'monitor'} onclick={() => activeTab = 'monitor'}><BellRing size={17} />Alarm Monitor</button>
-        <button type="button" aria-pressed={activeTab === 'conditions'} class:active={activeTab === 'conditions'} onclick={() => activeTab = 'conditions'}><SlidersHorizontal size={17} />Trigger Conditions</button>
+        {#if canConfigure}<button type="button" aria-pressed={activeTab === 'conditions'} class:active={activeTab === 'conditions'} onclick={() => activeTab = 'conditions'}><SlidersHorizontal size={17} />Trigger Conditions</button>{/if}
         <button type="button" aria-pressed={activeTab === 'history'} class:active={activeTab === 'history'} onclick={() => activeTab = 'history'}><History size={17} />Alarm History</button>
         <button type="button" aria-pressed={activeTab === 'measurements'} class:active={activeTab === 'measurements'} onclick={() => activeTab = 'measurements'}><TableProperties size={17} />Measurement History</button>
-        <button type="button" aria-pressed={activeTab === 'email'} class:active={activeTab === 'email'} onclick={() => activeTab = 'email'}><Mail size={17} />Email Alerts</button>
-        <button type="button" aria-pressed={activeTab === 'gpio'} class:active={activeTab === 'gpio'} onclick={() => activeTab = 'gpio'}><HardDrive size={17} />GPIO Alarm</button>
+        {#if canConfigure}<button type="button" aria-pressed={activeTab === 'email'} class:active={activeTab === 'email'} onclick={() => activeTab = 'email'}><Mail size={17} />Email Alerts</button>{/if}
+        {#if canConfigure}<button type="button" aria-pressed={activeTab === 'gpio'} class:active={activeTab === 'gpio'} onclick={() => activeTab = 'gpio'}><HardDrive size={17} />GPIO Alarm</button>{/if}
         <button type="button" class="guide-button" onclick={() => alarmGuide.showModal()}><CircleHelp size={17} />Alarm guide</button>
     </nav>
     <dialog bind:this={alarmGuide} class="alarm-guide" aria-labelledby="alarm-guide-title">

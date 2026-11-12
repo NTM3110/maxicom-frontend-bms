@@ -68,7 +68,16 @@
 			});
 	});
 
-	let visibleGroups = $derived(deviceConfig ? getNavigationForConfig(deviceConfig) : navigationGroups);
+	const administratorItems = new Set(['battery-strings', 'serial-tcp', 'network', 'ntp-server', 'maintenance']);
+	let canAdministerBms = $derived(deviceConfig?.device.product !== 'bms'
+		|| currentUser?.roles?.includes('PLATFORM_ADMIN') === true);
+	let canOperateBms = $derived(canAdministerBms || currentUser?.roles?.includes('BMS_OPERATOR') === true);
+	let visibleGroups = $derived.by(() => {
+		const groups = deviceConfig ? getNavigationForConfig(deviceConfig) : navigationGroups;
+		if (canAdministerBms) return groups;
+		return groups.map(group => ({ ...group, items: group.items.filter(item => !administratorItems.has(item.id)) }))
+			.filter(group => group.items.length > 0);
+	});
 	let effectiveSidebarCollapsed = $derived(sidebarCollapsed || compactViewport);
 
 	type DeviceTimeAnchor = { instant: number; sampledAt: number; offsetMinutes: number };
@@ -159,6 +168,7 @@
 	}
 
 	function openCalibration(stringIndex: number, eventId = 0) {
+		if (!canOperateBms) return;
 		calibrationStringIndex = stringIndex;
 		calibrationEventId = eventId;
 		const item = visibleGroups.flatMap((group) => group.items).find((entry) => entry.id === 'calibration');
@@ -241,7 +251,7 @@
 		<main class="content" aria-label="Application content">
 			{#key bmsSessionRevision}
 			{#if activeItem.id === 'health-monitor_bms'}
-				{#key monitoringOverviewRevision}<BmsDashboardPage onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} />{/key}
+				{#key monitoringOverviewRevision}<BmsDashboardPage onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} canOperate={canOperateBms} />{/key}
 			{:else if activeItem.id === 'health-monitor_hybrid'}
 				<RtsStatusPage config={deviceConfig} />
 			{:else if activeItem.id === 'battery-strings'}
@@ -269,11 +279,11 @@
 			{:else if activeItem.id === 'wika'}
 				<DeviceConfigurationPage kind="wika" config={deviceConfig} />
 			{:else if activeItem.id === 'calibration'}
-				<DischargeCalibrationPage initialStringIndex={calibrationStringIndex} initialEventId={calibrationEventId} />
+				<DischargeCalibrationPage initialStringIndex={calibrationStringIndex} initialEventId={calibrationEventId} canOperate={canOperateBms} />
 			{:else if activeItem.id === 'assets'}
-				<AssetManagementPage />
+				<AssetManagementPage canEdit={canAdministerBms} />
 			{:else if activeItem.id === 'alerts'}
-				{#key alertsStringKey}<AlertsPage initialStringKey={alertsStringKey} />{/key}
+				{#key alertsStringKey}<AlertsPage initialStringKey={alertsStringKey} canConfigure={canAdministerBms} />{/key}
 			{:else if activeItem.id === 'maintenance'}
 				<MaintenancePage {idleReturn} onIdleReturnSaved={(value) => idleReturn = value} />
 			{:else if activeItem.id === 'ntp-server'}

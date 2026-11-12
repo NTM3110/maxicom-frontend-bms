@@ -39,7 +39,7 @@
 		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample,
 		type DischargeCurrentDirection
 	} from '$lib/services/bms-api';
-	let { initialStringIndex = 0, initialEventId = 0 }: { initialStringIndex?: number; initialEventId?: number } = $props();
+	let { initialStringIndex = 0, initialEventId = 0, canOperate = true }: { initialStringIndex?: number; initialEventId?: number; canOperate?: boolean } = $props();
 
 	let strings = $state<BatteryString[]>([]);
 	let selectedStringIndex = $state(0);
@@ -1058,7 +1058,7 @@
 
 
 	{#if !workflowOpen && !reportOpen && !baselinePreviewOpen}
-		<CalibrationEventManagement {strings} {selectedStringIndex} {events} {selectedEventId} {currentDirection} {selectedCreateType} {initialBaselineTicket} {loading} {mutating}
+		<CalibrationEventManagement {canOperate} {strings} {selectedStringIndex} {events} {selectedEventId} {currentDirection} {selectedCreateType} {initialBaselineTicket} {loading} {mutating}
 			onStringChange={changeString} onCreateTypeChange={changeCreateType} onEventSelect={changeSelectedEvent} onStartDraft={startDraftFromManagement} onCreate={createSelectedEvent} onDemo={startInitialBaselineDemo} onResumeInitialBaseline={resumeInitialBaselineTicket} onRemoveInitialBaseline={removeInitialBaselineTicket} onReload={loadLatest} />
 	{/if}
 

@@ -8,7 +8,7 @@
 	import { emptyBmsSiteProfile, type BmsSiteProfile } from '$lib/services/bms-asset-profile';
 	import { getBmsAssetSite } from '$lib/services/bms-api';
 
-	let { onOpenCalibration = (_stringIndex:number,_eventId=0) => undefined, onOpenAlerts = (_stringKey:string) => undefined }: { onOpenCalibration?: (stringIndex:number,eventId?:number) => void; onOpenAlerts?: (stringKey:string) => void } = $props();
+	let { onOpenCalibration = (_stringIndex:number,_eventId=0) => undefined, onOpenAlerts = (_stringKey:string) => undefined, canOperate = true }: { onOpenCalibration?: (stringIndex:number,eventId?:number) => void; onOpenAlerts?: (stringKey:string) => void; canOperate?: boolean } = $props();
 	let site=$state<BmsSiteProfile>(emptyBmsSiteProfile());
 	let items=$state<BmsDashboardItem[]>([]),loading=$state(false),error=$state('');
 	let alarmsByString=$state<Record<string,BmsAlarmOccurrence[]|null>>({});
@@ -158,7 +158,7 @@
 		<span class="site-icon"><Home size={20}/></span>
 		<div class="site-facts"><div><span>Substation</span><strong title={display(site.substation)}>{display(site.substation)}</strong></div><div><span>MAXiCom serial number</span><strong title={display(site.maxicomSerial)}>{display(site.maxicomSerial)}</strong></div></div>
 		<div class="fleet-summary"><span><strong>{error&&!items.length?'—':items.length}</strong> strings</span><span class:has-alarm={(activeAlarmCount??0)>0}><strong>{(error&&!items.length)||alarmError||activeAlarmCount===null?'—':activeAlarmCount}</strong> active alarms</span><span class:has-offline={offlineStrings>0}><strong>{error&&!items.length?'—':offlineStrings}</strong> offline</span>{#if unknownAlarmStrings}<span><strong>{unknownAlarmStrings}</strong> alarm status unknown</span>{/if}</div>
-		<button class="calibrate" type="button" disabled={!items.length} onclick={openCalibrate}><Activity size={17}/>Calibrate</button>
+		{#if canOperate}<button class="calibrate" type="button" disabled={!items.length} onclick={openCalibrate}><Activity size={17}/>Calibrate</button>{/if}
 		<button class:loading class="refresh" aria-label="Refresh dashboard" disabled={loading} onclick={()=>load()}><RefreshCw size={18}/></button>
 	</div>
 	{#if error}<div class="request-error">{error}</div>{/if}

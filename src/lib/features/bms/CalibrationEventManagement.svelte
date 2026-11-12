@@ -15,6 +15,7 @@
 		initialBaselineTicket = null,
 		loading = false,
 		mutating = false,
+		canOperate = true,
 		onStringChange,
 		onCreateTypeChange,
 		onEventSelect,
@@ -34,6 +35,7 @@
 		initialBaselineTicket?: InitialBaselineDemoTicket | null;
 		loading?: boolean;
 		mutating?: boolean;
+		canOperate?: boolean;
 		onStringChange: (value: number) => void;
 		onCreateTypeChange: (eventType: 'INITIAL_BASELINE' | 'MONTHLY_INSPECTION') => void;
 		onEventSelect: (value: number) => void;
@@ -60,12 +62,12 @@
 		<div class="field"><span>String ID</span><BmsSelectField ariaLabel="String ID" value={selectedStringIndex} options={[{ value: 0, label: 'Select a configured string' }, ...strings.map((item) => ({ value: item.stringIndex, label: item.id }))]} disabled={loading || mutating} onChange={(value) => onStringChange(Number(value))} /></div>
 		<div class="read-only"><span>Rated capacity</span><strong>{selectedString ? `${selectedString.ratedCapacity} Ah` : '—'}</strong></div>
 		<div class="read-only"><span>Current mapping</span><strong>{currentDirection}</strong></div>
-		<div class="field"><span>Event type</span><BmsSelectField ariaLabel="Event type" value={selectedCreateType} options={[{ value: 'INITIAL_BASELINE', label: 'Initial Baseline' }, { value: 'MONTHLY_INSPECTION', label: 'Monthly Inspection' }]} disabled={loading || mutating} onChange={(value) => onCreateTypeChange(value as 'INITIAL_BASELINE' | 'MONTHLY_INSPECTION')} /></div>
-		<button class="primary" disabled={!selectedStringIndex || loading || mutating} onclick={() => onCreate(selectedCreateType)}><Plus size={17} />Create</button>
+		{#if canOperate}<div class="field"><span>Event type</span><BmsSelectField ariaLabel="Event type" value={selectedCreateType} options={[{ value: 'INITIAL_BASELINE', label: 'Initial Baseline' }, { value: 'MONTHLY_INSPECTION', label: 'Monthly Inspection' }]} disabled={loading || mutating} onChange={(value) => onCreateTypeChange(value as 'INITIAL_BASELINE' | 'MONTHLY_INSPECTION')} /></div>
+		<button class="primary" disabled={!selectedStringIndex || loading || mutating} onclick={() => onCreate(selectedCreateType)}><Plus size={17} />Create</button>{/if}
 	</div>
 	<section class="event-list" aria-labelledby="persisted-events-heading">
 		<div class="event-list-head"><div><h4 id="persisted-events-heading">Persisted events</h4><p>Select an event to start a draft, open an active workflow, or view a completed report.</p></div><span>{events.length} event{events.length === 1 ? '' : 's'}</span></div>
-		{#if initialBaselineTicket && initialBaselineTicket.status !== 'CANCELLED'}
+		{#if canOperate && initialBaselineTicket && initialBaselineTicket.status !== 'CANCELLED'}
 			<div class="event-row demo-ticket"><button class="event-select" disabled={loading || mutating} onclick={onResumeInitialBaseline}><span class="event-id">{initialBaselineTicket.id}</span><strong>INITIAL BASELINE</strong><span>{formatCalibrationTime(new Date(initialBaselineTicket.createdAt).toISOString())}</span><span>Local demo</span><span class="event-status">{initialBaselineTicket.status.replaceAll('_', ' ')}</span></button>{#if initialBaselineTicket.status !== 'PRECHECK' && initialBaselineTicket.status !== 'COMPLETED'}<button class="resume-ticket" disabled={loading || mutating} onclick={onResumeInitialBaseline}>Resume</button>{/if}<button class="remove-ticket" disabled={loading || mutating} onclick={onRemoveInitialBaseline}>Remove</button></div>
 		{/if}
 		{#if events.length === 0 && !initialBaselineTicket}
@@ -74,17 +76,17 @@
 			<div class="event-rows">
 				{#each events as item}
 					<div class:chosen={item.calibrationEventId === selectedEventId} class="event-row">
-						<button class="event-select" disabled={loading || mutating} onclick={() => onEventSelect(item.calibrationEventId)}>
+						<button class="event-select" disabled={loading || mutating || (!canOperate && item.closedAt == null)} onclick={() => onEventSelect(item.calibrationEventId)}>
 						<span class="event-id">#{item.calibrationEventId}</span>
 						<strong>{item.eventType.replaceAll('_', ' ')}</strong>
 						<span>{formatCalibrationTime(item.createdAt)}</span>
 						<span>{item.createdByName}</span>
 						<span class="event-status">{item.status}</span>
 						</button>
-						{#if item.status === 'DRAFT'}
+						{#if canOperate && item.status === 'DRAFT'}
 							<button class="start-draft" disabled={loading || mutating} onclick={() => onStartDraft(item.calibrationEventId)}>Start</button>
 						{/if}
-						{#if item.eventType === 'INITIAL_BASELINE'}
+						{#if canOperate && item.eventType === 'INITIAL_BASELINE'}
 							<button class="demo-event" disabled={loading || mutating} onclick={onDemo}>Demo</button>
 						{/if}
 					</div>
