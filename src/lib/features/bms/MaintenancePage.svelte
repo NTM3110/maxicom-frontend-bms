@@ -1,6 +1,7 @@
 <script lang="ts">
 	import IdleReturnSettingsCard from './IdleReturnSettingsCard.svelte';
 	import ExportRetentionPanel from './ExportRetentionPanel.svelte';
+	import HistoryRetentionPanel from './HistoryRetentionPanel.svelte';
 	import type { IdleReturnSettings } from '$lib/services/bms-idle-return';
 
 	let { idleReturn, onIdleReturnSaved }: {
@@ -148,7 +149,7 @@
 </script>
 <input bind:this={fileInput} type="file" accept=".csv" hidden onchange={importFile}/><section class="page" data-idle-return-blocked={busy}><div class="head"><h2><Wrench size={23}/>Maintenance</h2><p>System maintenance actions from the BMS source.</p></div><div class="tabs">{#each tabs as item}<button class:active={tab===item[0]} onclick={()=>tab=item[0]}>{item[1]}</button>{/each}</div>{#if notice}<div class="notice">{notice}</div>{/if}{#if error}<div class="error">{error}</div>{/if}
 	{#if tab==='system'}<div class="cards">{#if idleReturn && onIdleReturnSaved}<IdleReturnSettingsCard settings={idleReturn} onSaved={onIdleReturnSaved} />{/if}<Card icon={Settings2} title="Import / Export Configuration" text="Import an existing configuration or export the current configuration for backup."><button class="primary" onclick={()=>fileInput?.click()}><Upload size={16}/>Import Config</button><button class="secondary" onclick={exportConfig}><Download size={16}/>Export Config</button></Card><Card icon={RefreshCw} title="Reset Configuration" text="Reset all settings to factory defaults, including battery string configurations and data."><button class="danger" onclick={reset}>Reset to Default</button></Card><Card icon={Power} title="Reboot Device" text="Send the system reboot command to the BMS appliance."><button class="primary" onclick={reboot}><Power size={16}/>Reboot</button></Card></div>
-	{:else if tab==='data'}<ExportRetentionPanel />
+	{:else if tab==='data'}<ExportRetentionPanel /><HistoryRetentionPanel />
 	{:else if tab==='wifi'}<section class="panel"><PanelHead icon={Wifi} title="WiFi Configuration" text="Scan available networks and connect the appliance."/><div class="body"><div class="toolbar"><button class="primary" disabled={busy} onclick={scan}><Search size={16}/>Scan WiFi Networks</button>{#if wifi?.connected}<span>Connected · {wifi.ip??'IP unavailable'}</span>{/if}</div><div class="table"><table><thead><tr><th>Network name</th><th>Signal</th><th>Security</th><th></th></tr></thead><tbody>{#if networks.length}{#each networks as n}<tr><td><strong>{n.ssid}</strong>{#if n.inUse}<small>Connected</small>{/if}</td><td>{n.signal}%</td><td>{n.security||'Open'}</td><td><button class="secondary" disabled={n.inUse} onclick={()=>n.known||!n.security?connect(n):passwordNetwork=n}>{n.inUse?'Connected':'Connect'}</button></td></tr>{/each}{:else}<tr><td colspan="4" class="empty">No WiFi networks found. Run a scan to search.</td></tr>{/if}</tbody></table></div></div></section>
 	{:else if tab==='ir' && hasBmsSession() && !irSettingsReady}<p>Loading IR settings…</p>
 	{:else if tab==='ir'}<section class="panel"><PanelHead icon={Search} title="IR Test Tasks" text="Activate IR modules or scan for missing TA modules."/><div class="body">

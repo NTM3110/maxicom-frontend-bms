@@ -369,6 +369,19 @@ export function saveBmsExportRetention(enabled: boolean, days: number) {
 export function deleteExpiredBmsExports() {
     return bmsRpc<BmsExportRetention>('bms.tools.maintenance.exports.deleteExpired', { confirmed: true });
 }
+export type BmsHistoryRetention = {
+    enabled: boolean; days: number; nextRunAt: string | null; lastRunAt: string | null;
+    expiredCount: number; deleted: number;
+};
+export function getBmsHistoryRetention() {
+    return bmsRpc<BmsHistoryRetention>('bms.tools.maintenance.historyRetention.get', {});
+}
+export function saveBmsHistoryRetention(enabled: boolean, days: number) {
+    return bmsRpc<BmsHistoryRetention>('bms.tools.maintenance.historyRetention.save', { enabled, days });
+}
+export function deleteExpiredBmsHistory() {
+    return bmsRpc<BmsHistoryRetention>('bms.tools.maintenance.historyRetention.deleteExpired', { confirmed: true });
+}
 export function getBmsIdleReturnSettings(){return bmsRpc<import('./bms-idle-return').IdleReturnSettings>('bms.tools.maintenance.idleReturn.get',{});}
 export function saveBmsIdleReturnSettings(settings:import('./bms-idle-return').IdleReturnSettings){return bmsRpc<import('./bms-idle-return').IdleReturnSettings>('bms.tools.maintenance.idleReturn.save',settings);}
 export function startTcTask(action:'read-range'|'write-range'|'read-current'|'calibrate',bridgeId:string,value?:number){return bmsRpc<TcTaskStatus>('bms.tools.maintenance.tc',{bridgeId,action:`tc-${action}`,...(value===undefined?{}:{value})});}
