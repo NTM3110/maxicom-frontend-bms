@@ -5,7 +5,7 @@
 	import Panel from './BmsPanel.svelte';
 	import Field from './BmsField.svelte';
 	import Read from './BmsReadField.svelte';
-	import { getBmsAssetSite, getBmsAssetString, getBmsStringTelemetry, hasBmsSession, listBmsAssetSohHistory, listBmsStrings, saveBmsAssetProfiles, type BmsAssetTestReference, type BatteryString, type BmsSohHistoryPoint, type BmsStringTelemetry } from '$lib/services/bms-api';
+	import { getBmsAssetSite, getBmsAssetString, getBmsStringTelemetry, hasBmsSession, listBmsAssetSohHistory, listBmsStrings, saveBmsAssetProfiles, updateBmsAssetEditLease, type BmsAssetTestReference, type BatteryString, type BmsSohHistoryPoint, type BmsStringTelemetry } from '$lib/services/bms-api';
 	import { emptyBmsDeviceProfile, emptyBmsSiteProfile, type BmsDeviceProfile, type BmsSiteProfile } from '$lib/services/bms-asset-profile';
 
 	let { canEdit = true, onOpenReport }: {
@@ -30,12 +30,31 @@
 	let notice = $state('');
 	let error = $state('');
 	let selectionVersion = 0;
+	let leaseId = $state<string>();
+	let editing = $derived(canEdit && !!leaseId && ready);
+	let disposed = false;
 	let selected = $derived(strings.find(s => s.stringIndex === Number(selectedIndex)) ?? null);
 
 	onMount(() => {
 		void load();
 		const retry = setInterval(() => { if (waitingForSession && !loading && hasBmsSession()) void load(); }, 3000);
-		return () => { clearInterval(retry); selectionVersion++; };
+		const heartbeat = setInterval(async () => {
+			const id = leaseId;
+			if (!id) return;
+			try {
+				const response = await updateBmsAssetEditLease('acquire', id);
+				if (!response.leaseId && leaseId === id) leaseId = undefined;
+			} catch {
+				if (leaseId === id) leaseId = undefined;
+			}
+		}, 15000);
+		return () => {
+			disposed = true;
+			clearInterval(retry);
+			clearInterval(heartbeat);
+			selectionVersion++;
+			if (leaseId) void updateBmsAssetEditLease('release', leaseId).catch(() => {});
+		};
 	});
 
 	async function load() {
@@ -45,6 +64,14 @@
 		try {
 			if (!hasBmsSession()) { waitingForSession = true; throw new Error('Sign in to the BMS platform to load Asset Management.'); }
 			waitingForSession = false;
+			if (canEdit) {
+				const response = await updateBmsAssetEditLease('acquire', leaseId);
+				if (disposed) {
+					if (response.leaseId) await updateBmsAssetEditLease('release', response.leaseId);
+					return;
+				}
+				leaseId = response.leaseId;
+			}
 			const [siteResult, availableStrings] = await Promise.all([getBmsAssetSite(), listBmsStrings()]);
 			site = { ...emptyBmsSiteProfile(), ...(siteResult.profile ?? {}) };
 			savedSiteForm = JSON.stringify(site);
@@ -93,14 +120,14 @@
 	}
 
 	async function save() {
-		if (!canEdit || saving || loading || loadingDevice || !ready || !deviceReady) return;
+		if (!editing || !leaseId || saving || loading || loadingDevice || !ready || !deviceReady) return;
 		saving = true;
 		notice = '';
 		error = '';
 		const index = Number(selectedIndex);
 		let committed = false;
 		try {
-			await saveBmsAssetProfiles({ ...site }, index || undefined, index ? { ...device } : undefined);
+			await saveBmsAssetProfiles(leaseId, { ...site }, index || undefined, index ? { ...device } : undefined);
 			committed = true;
 			const [savedSite, savedDevice, savedHistory] = await Promise.all([
 				getBmsAssetSite(),
@@ -128,12 +155,12 @@
 	const fmt = (value: unknown, digits = 2) => value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : 'N/A';
 </script>
 <section class="page" data-idle-return-blocked={saving || (ready && savedSiteForm !== JSON.stringify(site))
-	|| (deviceReady && !!selectedIndex && savedDeviceForm !== JSON.stringify(device))}><div class="head"><div><h2><ClipboardList size={23}/>Asset Management</h2><p>Ownership, installation, technical configuration and battery test history.</p></div>{#if canEdit}<button class="primary" onclick={save} disabled={saving || loading || loadingDevice || !ready || !deviceReady || !hasBmsSession()}><Save size={16}/>{saving ? 'Saving…' : 'Save'}</button>{/if}</div>{#if loading}<div class="notice">Loading saved Asset Management data…</div>{/if}{#if loadingDevice}<div class="notice">Loading selected string profile…</div>{/if}{#if notice}<div class="notice"><Check size={16}/>{notice}</div>{/if}{#if error}<div class="error">{error}</div>{/if}
-	<div class="wide shared"><Panel title="Site information — shared by all devices"><div class="grid shared-grid"><Field readOnly={!canEdit} label="Owner" bind:value={site.owner}/><Field readOnly={!canEdit} label="Operational team" bind:value={site.operationalTeam}/><Field readOnly={!canEdit} label="Substation" bind:value={site.substation}/><Field readOnly={!canEdit} label="Geographic coordinates" bind:value={site.coordinates}/><Field readOnly={!canEdit} label="MAXiCom serial number" bind:value={site.maxicomSerial}/></div></Panel></div>
+	|| (deviceReady && !!selectedIndex && savedDeviceForm !== JSON.stringify(device))}><div class="head"><div><h2><ClipboardList size={23}/>Asset Management</h2><p>Ownership, installation, technical configuration and battery test history.</p></div>{#if editing}<button class="primary" onclick={save} disabled={saving || loading || loadingDevice || !ready || !deviceReady || !hasBmsSession()}><Save size={16}/>{saving ? 'Saving…' : 'Save'}</button>{/if}</div>{#if canEdit && ready && !leaseId}<div class="notice">Editing is unavailable. <button onclick={load}>Reload and try again</button></div>{/if}{#if loading}<div class="notice">Loading saved Asset Management data…</div>{/if}{#if loadingDevice}<div class="notice">Loading selected string profile…</div>{/if}{#if notice}<div class="notice"><Check size={16}/>{notice}</div>{/if}{#if error}<div class="error">{error}</div>{/if}
+	<div class="wide shared"><Panel title="Site information — shared by all devices"><div class="grid shared-grid"><Field readOnly={!editing} label="Owner" bind:value={site.owner}/><Field readOnly={!editing} label="Operational team" bind:value={site.operationalTeam}/><Field readOnly={!editing} label="Substation" bind:value={site.substation}/><Field readOnly={!editing} label="Geographic coordinates" bind:value={site.coordinates}/><Field readOnly={!editing} label="MAXiCom serial number" bind:value={site.maxicomSerial}/></div></Panel></div>
 	<section class="device-records"><div><strong>Battery string records</strong><span>Select a string to edit only its device-specific information.</span></div><label>String ID<select bind:value={selectedIndex} disabled={saving || loading} onchange={() => void loadDevice()}><option value={0}>No string selected</option>{#each strings as s}<option value={s.stringIndex}>{s.id}</option>{/each}</select></label>{#if !hasBmsSession()}<span>Sign in to load saved profiles</span>{/if}</section>
-	<div class="two"><Panel title="Battery identity"><div class="grid"><Field readOnly={!canEdit} label="DC level" bind:value={device.dcLevel}/><Field readOnly={!canEdit} label="Battery bank / string ID" bind:value={device.batteryBankId}/></div></Panel><Panel title="Technical"><div class="grid"><Field readOnly={!canEdit} label="Manufacturer" bind:value={device.manufacturer}/><label>Technologies<select disabled={!canEdit} bind:value={device.technology}><option value="">Select technology</option><option>AGM</option><option>GEL</option></select></label><Field readOnly={!canEdit} label="Rated voltage" bind:value={device.normalVoltage}/><Read label="Capacity (Ah)" value={`${fmt(selected?.ratedCapacity)} Ah`}/><Read label="Cell / block count per string" value={selected?.cellQty??'N/A'}/></div></Panel></div>
-	<div class="two"><Panel title="Manufacturing"><div class="grid"><Field readOnly={!canEdit} label="Batch / lot number" bind:value={device.batchLotNumber}/><Field readOnly={!canEdit} label="Manufacturing date" type="date" bind:value={device.manufacturingDate}/><Field readOnly={!canEdit} label="Commissioning date" type="date" bind:value={device.commissioningDate}/></div></Panel><Panel title="Installation"><div class="grid"><Field readOnly={!canEdit} label="Installation date" type="date" bind:value={device.installationDate}/><Field readOnly={!canEdit} label="Responsible person" bind:value={device.responsiblePerson}/><Field readOnly={!canEdit} label="Sensor mapping" bind:value={device.sensorMapping}/><label>Sensor calibration status<select disabled={!canEdit} bind:value={device.sensorCalibrationStatus}><option value="">Select status</option><option>Calibrated</option><option>Due for calibration</option><option>Not calibrated</option></select></label></div></Panel></div>
-	<div class="wide"><Panel title="Charging"><div class="grid eval"><Read label="Float · V/cell @ 25 °C" value={selected ? `${selected.floatVoltage.toFixed(2)} ± ${selected.floatVoltageToleranceV.toFixed(2)} · ${voltageRangeText(selected.floatVoltage, selected.floatVoltageToleranceV)}` : '—'}/><Read label="Boost · V/cell @ 25 °C" value={selected ? `${selected.boostVoltage.toFixed(2)} ± ${selected.boostVoltageToleranceV.toFixed(2)} · ${voltageRangeText(selected.boostVoltage, selected.boostVoltageToleranceV)}` : '—'}/><Field readOnly={!canEdit} label="Current limit (A)" type="number" bind:value={device.currentLimit}/></div></Panel></div>
+	<div class="two"><Panel title="Battery identity"><div class="grid"><Field readOnly={!editing} label="DC level" bind:value={device.dcLevel}/><Field readOnly={!editing} label="Battery bank / string ID" bind:value={device.batteryBankId}/></div></Panel><Panel title="Technical"><div class="grid"><Field readOnly={!editing} label="Manufacturer" bind:value={device.manufacturer}/><label>Technologies<select disabled={!editing} bind:value={device.technology}><option value="">Select technology</option><option>AGM</option><option>GEL</option></select></label><Field readOnly={!editing} label="Rated voltage" bind:value={device.normalVoltage}/><Read label="Capacity (Ah)" value={`${fmt(selected?.ratedCapacity)} Ah`}/><Read label="Cell / block count per string" value={selected?.cellQty??'N/A'}/></div></Panel></div>
+	<div class="two"><Panel title="Manufacturing"><div class="grid"><Field readOnly={!editing} label="Batch / lot number" bind:value={device.batchLotNumber}/><Field readOnly={!editing} label="Manufacturing date" type="date" bind:value={device.manufacturingDate}/><Field readOnly={!editing} label="Commissioning date" type="date" bind:value={device.commissioningDate}/></div></Panel><Panel title="Installation"><div class="grid"><Field readOnly={!editing} label="Installation date" type="date" bind:value={device.installationDate}/><Field readOnly={!editing} label="Responsible person" bind:value={device.responsiblePerson}/><Field readOnly={!editing} label="Sensor mapping" bind:value={device.sensorMapping}/><label>Sensor calibration status<select disabled={!editing} bind:value={device.sensorCalibrationStatus}><option value="">Select status</option><option>Calibrated</option><option>Due for calibration</option><option>Not calibrated</option></select></label></div></Panel></div>
+	<div class="wide"><Panel title="Charging"><div class="grid eval"><Read label="Float · V/cell @ 25 °C" value={selected ? `${selected.floatVoltage.toFixed(2)} ± ${selected.floatVoltageToleranceV.toFixed(2)} · ${voltageRangeText(selected.floatVoltage, selected.floatVoltageToleranceV)}` : '—'}/><Read label="Boost · V/cell @ 25 °C" value={selected ? `${selected.boostVoltage.toFixed(2)} ± ${selected.boostVoltageToleranceV.toFixed(2)} · ${voltageRangeText(selected.boostVoltage, selected.boostVoltageToleranceV)}` : '—'}/><Field readOnly={!editing} label="Current limit (A)" type="number" bind:value={device.currentLimit}/></div></Panel></div>
 	<div class="wide"><Panel title="Testing &amp; Health">
 		{#if reference}
 			<div class="test-reference">
@@ -149,7 +176,7 @@
 			<Read label="Average cell temperature" value={testValue(reference?.averageCellTemperatureC, '°C', 1)}/>
 			<Read label={reference?.socPct == null ? 'SoC (live estimate)' : 'SoC'} value={testValue(reference?.socPct ?? telemetry?.summary.stringSoC, '%', 1)}/>
 			<Read label={reference?.sohPct == null ? 'SoH (live estimate)' : 'SoH'} value={testValue(reference?.sohPct ?? telemetry?.summary.stringSoH, '%', 1)}/>
-			<Field readOnly={!canEdit} label="SOH warning limit (%)" type="number" bind:value={device.sohWarningThreshold}/><Field readOnly={!canEdit} label="SOH replacement limit (%)" type="number" bind:value={device.sohReplaceThreshold}/><Field readOnly={!canEdit} label="Planned replacement date" type="date" bind:value={device.replacementDate}/></div></Panel></div>
+			<Field readOnly={!editing} label="SOH warning limit (%)" type="number" bind:value={device.sohWarningThreshold}/><Field readOnly={!editing} label="SOH replacement limit (%)" type="number" bind:value={device.sohReplaceThreshold}/><Field readOnly={!editing} label="Planned replacement date" type="date" bind:value={device.replacementDate}/></div></Panel></div>
 	<div class="wide"><Panel title="Completed calibration SoH history">{#if !selected}<p class="history-empty">Select a string to view calibration results.</p>{:else if history.length}<div class="history-list"><table><thead><tr><th>Completed at</th><th>SoH</th><th>Source</th></tr></thead><tbody>{#each history as point}<tr><td>{new Date(point.measuredAt).toLocaleString()}</td><td>{fmt(point.soh, 1)} %</td><td>{point.source}</td></tr>{/each}</tbody></table></div>{:else}<p class="history-empty">No completed calibration SoH results for this string.</p>{/if}</Panel></div>
 </section>
 <style>

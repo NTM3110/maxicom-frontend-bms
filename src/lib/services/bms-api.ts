@@ -432,9 +432,12 @@ export function getBmsAssetSite(): Promise<BmsAssetSiteResult> {
 export function getBmsAssetString(stringIndex: number): Promise<BmsAssetStringResult> {
 	return bmsRpc<BmsAssetStringResult>('bms.assets.string.get', { stringIndex });
 }
-export function saveBmsAssetProfiles(siteProfile: BmsSiteProfile, stringIndex?: number, stringProfile?: BmsDeviceProfile): Promise<BmsAssetSaveResult> {
+export function updateBmsAssetEditLease(action: 'acquire' | 'release', leaseId?: string) {
+	return bmsRpc<{ leaseId?: string }>('bms.assets.editLease', { action, ...(leaseId ? { leaseId } : {}) });
+}
+export function saveBmsAssetProfiles(leaseId: string, siteProfile: BmsSiteProfile, stringIndex?: number, stringProfile?: BmsDeviceProfile): Promise<BmsAssetSaveResult> {
 	return bmsRpc<BmsAssetSaveResult>('bms.assets.save', {
-		siteProfile,
+		leaseId, siteProfile,
 		...(stringIndex !== undefined && stringProfile ? { stringIndex, stringProfile } : {})
 	});
 }
