@@ -8,7 +8,7 @@
 		idleReturn?: IdleReturnSettings | null;
 		onIdleReturnSaved?: (value: IdleReturnSettings) => void;
 	} = $props();
-	import{onMount}from'svelte';import{Download,Power,RefreshCw,Save,Search,Settings2,Square,Upload,Wifi,Wrench}from'@lucide/svelte';import{DEFAULT_TA_SCAN_TIMEOUT_MS,connectWifi,exportBmsConfigurationUrl,getMaintenanceStatus,getWifiStatus,hasBmsSession,importBmsConfiguration,listMaintenanceStrings,listBmsSerialPorts,rebootBms,resetBmsConfiguration,scanWifi,startAddressChangeTask,startIrTask,startTcTask,stopMaintenanceTask,type AddressTaskStatus,type IrTaskStatus,type MaintenanceString,type BmsSerialPort,type TcTaskStatus,type WifiNetwork,type WifiStatus}from'$lib/services/bms-api';
+	import{onMount,untrack}from'svelte';import{Download,Power,RefreshCw,Save,Search,Settings2,Square,Upload,Wifi,Wrench}from'@lucide/svelte';import{DEFAULT_TA_SCAN_TIMEOUT_MS,connectWifi,exportBmsConfigurationUrl,getMaintenanceStatus,getWifiStatus,hasBmsSession,importBmsConfiguration,listMaintenanceStrings,listBmsSerialPorts,rebootBms,resetBmsConfiguration,scanWifi,startAddressChangeTask,startIrTask,startTcTask,stopMaintenanceTask,type AddressTaskStatus,type IrTaskStatus,type MaintenanceString,type BmsSerialPort,type TcTaskStatus,type WifiNetwork,type WifiStatus}from'$lib/services/bms-api';
 	import Card from './MaintenanceCard.svelte';import PanelHead from './MaintenancePanelHead.svelte';import Status from './MaintenanceStatus.svelte';import Result from './MaintenanceResult.svelte';import Log from './MaintenanceLog.svelte';
 	const tabs:[typeof tab,string][]= [['system','System'],['data','Data cleanup'],['wifi','WiFi'],['ir','IR Test'],['tc','Calibrate TC'],['address','Module Address']];
 	let tab=$state<'system'|'data'|'wifi'|'ir'|'tc'|'address'>('system'),notice=$state(''),error=$state(''),busy=$state(false);let fileInput=$state<HTMLInputElement>();let wifi=$state<WifiStatus|null>(null),networks=$state<WifiNetwork[]>([]),passwordNetwork=$state<WifiNetwork|null>(null),wifiPassword=$state('');let strings=$state<MaintenanceString[]>([]),ports=$state<BmsSerialPort[]>([]),bridgeId=$state(''),tc=$state<TcTaskStatus|null>(null),tcRange=$state(5000),tcCalibration=$state(0);let address=$state<AddressTaskStatus|null>(null),moduleType=$state<'TA'|'TC'>('TA'),oldId=$state(1),newId=$state(1);
@@ -17,15 +17,18 @@
 	let irSettingsReady = $state(false);
 	let irSessionId = $state<1 | 2>(1);
 	function irSession() {
-		return { bridgeId: '', start: 1, end: 108, loops: 3, rest: 0, timeout: DEFAULT_TA_SCAN_TIMEOUT_MS, status: null as IrTaskStatus | null };
+		return { bridgeId: '', start: 1, end: 108, loops: 3, rest: 0, timeout: DEFAULT_TA_SCAN_TIMEOUT_MS, stopPending: false, status: null as IrTaskStatus | null };
 	}
 	let irSessions = $state({ 1: irSession(), 2: irSession() });
 	let irForm = $derived(irSessions[irSessionId]);
 	let ir = $derived(irForm.status?.type?.startsWith('ir-') ? irForm.status : null);
+	let irState = $derived(irForm.stopPending ? 'stopping' : ir?.state ?? (irForm.status ? 'idle' : 'loading'));
+	let irStatusesReady = $derived(irSessionIds.every(id => irSessions[id].status !== null));
 	let otherIr = $derived(irSessions[irSessionId === 1 ? 2 : 1].status);
 	let selectedIrPort = $derived(ports.find(port => port.id === irForm.bridgeId));
 	let selectedIrPortBusy = $derived(selectedIrPort ? portBusy(selectedIrPort) : false);
-	let irStatusRequest = 0;
+	let irStatusGeneration = 0;
+	const irStatusRequests: Partial<Record<1 | 2, number>> = {};
 
 	function irSettings({ bridgeId, start, end, loops, rest, timeout }: ReturnType<typeof irSession>) {
 		return { bridgeId, start, end, loops, rest, timeout };
@@ -68,7 +71,7 @@
 
 
 	onMount(()=>{if(!hasBmsSession())return;void load();const timer=setInterval(()=>{void statuses()},2000);return()=>clearInterval(timer)});
-	$effect(()=>{tab;if(hasBmsSession())void statuses()});
+	$effect(()=>{tab;untrack(() => void statuses())});
 	async function load() {
 		void getWifiStatus().then(value => wifi = value).catch(() => {});
 		try {
@@ -87,7 +90,7 @@
 		await statuses();
 	}
 
-	async function statuses(){if(!hasBmsSession()||busy)return;try{if(tab==='ir')await refreshIrStatuses();else if(tab==='tc')tc=await getMaintenanceStatus<TcTaskStatus>();else if(tab==='address')address=await getMaintenanceStatus<AddressTaskStatus>();}catch{}}
+	async function statuses(){if(!hasBmsSession()||busy)return;try{if(tab==='ir' && irSettingsReady)await refreshIrStatuses();else if(tab==='tc')tc=await getMaintenanceStatus<TcTaskStatus>();else if(tab==='address')address=await getMaintenanceStatus<AddressTaskStatus>();}catch{}}
 	function selectString(index:number){const s=strings.find(v=>v.stringIndex===Number(index));if(s){for(const id of irSessionIds){irSessions[id].start=s.startTaUnitId;irSessions[id].end=s.startTaUnitId+s.cellQty-1;}oldId=moduleType==='TA'?s.startTaUnitId:206;newId=oldId}}
 	async function run(action:()=>Promise<unknown>,success:string){busy=true;error='';try{if(hasBmsSession())await action();notice=hasBmsSession()?success:'API payload is ready; authenticate to submit it.'}catch(e){error=msg(e)}finally{busy=false;await statuses()}}function msg(e:unknown){return e instanceof Error?e.message:'Request failed.'}
 	async function importFile(e:Event){const file=(e.currentTarget as HTMLInputElement).files?.[0];if(file)await run(()=>importBmsConfiguration(file),'Configuration imported successfully.')}
@@ -97,12 +100,17 @@
 	async function scan(){await run(async()=>{networks=await scanWifi()},'WiFi scan completed.')}
 	async function connect(network:WifiNetwork,password?:string){await run(async()=>{await connectWifi(network.ssid,network.bssid,password);wifi=await getWifiStatus();networks=await scanWifi()},`Connected to ${network.ssid}.`);passwordNetwork=null;wifiPassword=''}
 	async function refreshIrStatuses() {
-		const request = ++irStatusRequest;
-		const results = await Promise.allSettled(irSessionIds.map(id => getMaintenanceStatus<IrTaskStatus>(id)));
-		if (request !== irStatusRequest) return;
-		results.forEach((result, index) => {
-			if (result.status === 'fulfilled') irSessions[irSessionIds[index]].status = result.value;
-		});
+		const generation = irStatusGeneration;
+		await Promise.allSettled(irSessionIds.map(async id => {
+			if (irStatusRequests[id] === generation) return;
+			irStatusRequests[id] = generation;
+			try {
+				const status = await getMaintenanceStatus<IrTaskStatus>(id);
+				if (generation === irStatusGeneration) irSessions[id].status = status;
+			} finally {
+				if (irStatusRequests[id] === generation) delete irStatusRequests[id];
+			}
+		}));
 	}
 	function portBusy(port: BmsSerialPort) {
 		return Boolean(otherIr?.running && (otherIr.bridgeId === port.id || otherIr.serialPort === port.port));
@@ -128,18 +136,26 @@
 			error = 'Module rest must be a whole number from 0 to 20000 ms.';
 			return;
 		}
-		++irStatusRequest;
+		++irStatusGeneration;
 		await run(async () => {
 			form.status = await startIrTask(action, bridgeId, start, end, action === 'scan' ? loops : 1, rest, timeout, id);
 		}, `IR session ${id} started.`);
 	}
-	async function stopTask(){
-		const id = tab === 'ir' ? irSessionId : undefined;
-		++irStatusRequest;
+	async function stopIr() {
+		const id = irSessionId;
+		const form = irSessions[id];
+		++irStatusGeneration;
+		form.stopPending = true;
 		await run(async () => {
-			const status = await stopMaintenanceTask<IrTaskStatus>(id);
-			if (id !== undefined) irSessions[id].status = status;
-		}, 'Stop requested.');
+			try {
+				form.status = await stopMaintenanceTask<IrTaskStatus>(id);
+			} finally {
+				form.stopPending = false;
+			}
+		}, `Stop requested for IR session ${id}.`);
+	}
+	async function stopTask() {
+		await run(() => stopMaintenanceTask(), 'Stop requested.');
 	}
 	async function startTc(action:'read-range'|'write-range'|'read-current'|'calibrate'){const value=action==='write-range'?Number(tcRange):action==='calibrate'?Number(tcCalibration):undefined;if(value!==undefined&&!Number.isInteger(value)){error='TC value must be a whole number.';return}if(action==='write-range'&&(value!<0||value!>65535)){error='Transformer range must be between 0 and 65535.';return}if(action==='calibrate'&&(value!<-32767||value!>32767)){error='Calibration adjustment must be between -32767 and 32767.';return}await run(()=>startTcTask(action,bridgeId,value),'TC maintenance started; polling is temporarily paused.')}
 	function selectModuleType(value:'TA'|'TC'){moduleType=value;oldId=value==='TC'?206:(irSessions[1].start??1);newId=oldId}
@@ -156,11 +172,11 @@
 		<div class="toolbar" aria-label="IR sessions">
 			{#each irSessionIds as id}
 				<button type="button" class={irSessionId === id ? 'primary' : 'secondary'} aria-pressed={irSessionId === id} onclick={() => { irSessionId = id; error = ''; }}>
-					Session {id}{irSessions[id].status?.running && irSessions[id].status?.type?.startsWith('ir-') ? ` · ${irSessions[id].status?.state}` : ''}
+					Session {id}{irSessions[id].status?.running && irSessions[id].status?.type?.startsWith('ir-') ? ` · ${irSessions[id].stopPending ? 'stopping' : irSessions[id].status?.state}` : ''}
 				</button>
 			{/each}
 		</div>
-		<div class="form-grid"><label>Serial port<select bind:value={irForm.bridgeId} disabled={irForm.status?.running || busy}><option value="" disabled>Select a serial port</option>{#if irForm.bridgeId && !selectedIrPort}<option value={irForm.bridgeId} disabled>{portLabel(irForm.bridgeId)} · Unavailable</option>{/if}{#each ports as port}<option value={port.id} disabled={portBusy(port)}>{portLabel(port.id)}{portBusy(port) ? ' · In use' : ''}</option>{/each}</select></label><label>Start ID<input type="number" min="1" max="247" bind:value={irForm.start}/></label><label>End ID<input type="number" min="1" max="247" bind:value={irForm.end}/></label><label>Scan loops<input type="number" min="1" max="10" step="1" bind:value={irForm.loops}/></label><label>Response timeout (ms)<input type="number" min="10" max="10000" step="1" bind:value={irForm.timeout}/></label><label>Extra rest after each read (ms)<input type="number" min="0" max="20000" step="1" bind:value={irForm.rest}/></label></div><Status title={ir?.bridgeId ? `IR task on ${portLabel(ir.bridgeId)}` : `IR session ${irSessionId}`} state={ir?.state??'idle'} task={ir?.type} errorText={ir?.error}/>{#if ir?.state === 'stopping'}<p class="scan-progress">Waiting for the current serial request to finish and polling to resume.</p>{/if}<div class="result-grid"><Result label="Activated IR" value={ids(ir?.activatedIds)}/><Result label="Not Activated IR" value={ids(ir?.notActivatedIds)}/><Result label="Active TA" value={ids(ir?.activeIds)}/><Result label={ir?.type==='ir-scan'?'Missing TA (all loops)':'Missing TA'} value={ids(ir?.missingIds)}/>{#if ir?.type==='ir-scan'}<Result label="Intermittent TA" value={ids(ir?.intermittentIds)}/>{/if}</div>{#if ir?.type==='ir-scan'}<p class="scan-progress">Loop {ir.currentLoop??0} / {ir.scanLoops??irForm.loops}. Missing TA means no successful read in any completed loop.</p>{#each ir.scanResults??[] as result}<div class="scan-loop"><strong>Loop {result.loop}</strong><span>Responded: {ids(result.activeIds)}</span><span>Failed: {ids(result.missingIds)}</span></div>{/each}{/if}<Log value={ir?.output}/></div><footer><button class="primary" disabled={!selectedIrPort || busy || irForm.status?.running || selectedIrPortBusy} onclick={()=>startIr('activate')}>Activate IR</button><button class="secondary" disabled={!selectedIrPort || busy || irForm.status?.running || selectedIrPortBusy} onclick={()=>startIr('scan')}>Scan Missing TA</button><button class="danger" disabled={!ir?.running || ir?.state === 'stopping' || busy} onclick={stopTask}><Square size={15}/>Stop</button></footer></section>
+		<div class="form-grid"><label>Serial port<select bind:value={irForm.bridgeId} disabled={irForm.status?.running || busy}><option value="" disabled>Select a serial port</option>{#if irForm.bridgeId && !selectedIrPort}<option value={irForm.bridgeId} disabled>{portLabel(irForm.bridgeId)} · Unavailable</option>{/if}{#each ports as port}<option value={port.id} disabled={portBusy(port)}>{portLabel(port.id)}{portBusy(port) ? ' · In use' : ''}</option>{/each}</select></label><label>Start ID<input type="number" min="1" max="247" bind:value={irForm.start}/></label><label>End ID<input type="number" min="1" max="247" bind:value={irForm.end}/></label><label>Scan loops<input type="number" min="1" max="10" step="1" bind:value={irForm.loops}/></label><label>Response timeout (ms)<input type="number" min="10" max="10000" step="1" bind:value={irForm.timeout}/></label><label>Extra rest after each read (ms)<input type="number" min="0" max="20000" step="1" bind:value={irForm.rest}/></label></div><Status title={ir?.bridgeId ? `IR task on ${portLabel(ir.bridgeId)}` : `IR session ${irSessionId}`} state={irState} task={ir?.type} errorText={ir?.error}/>{#if irState === 'stopping'}<p class="scan-progress">Waiting for the current serial request to finish and polling to resume.</p>{/if}<div class="result-grid"><Result label="Activated IR" value={ids(ir?.activatedIds)}/><Result label="Not Activated IR" value={ids(ir?.notActivatedIds)}/><Result label="Active TA" value={ids(ir?.activeIds)}/><Result label={ir?.type==='ir-scan'?'Missing TA (all loops)':'Missing TA'} value={ids(ir?.missingIds)}/>{#if ir?.type==='ir-scan'}<Result label="Intermittent TA" value={ids(ir?.intermittentIds)}/>{/if}</div>{#if ir?.type==='ir-scan'}<p class="scan-progress">Loop {ir.currentLoop??0} / {ir.scanLoops??irForm.loops}. Missing TA means no successful read in any completed loop.</p>{#each ir.scanResults??[] as result}<div class="scan-loop"><strong>Loop {result.loop}</strong><span>Responded: {ids(result.activeIds)}</span><span>Failed: {ids(result.missingIds)}</span></div>{/each}{/if}<Log value={ir?.output}/></div><footer><button class="primary" disabled={!irStatusesReady || !selectedIrPort || busy || irForm.status?.running || selectedIrPortBusy} onclick={()=>startIr('activate')}>Activate IR</button><button class="secondary" disabled={!irStatusesReady || !selectedIrPort || busy || irForm.status?.running || selectedIrPortBusy} onclick={()=>startIr('scan')}>Scan Missing TA</button><button class="danger" disabled={!ir?.running || irState === 'stopping' || busy} onclick={stopIr}><Square size={15}/>Stop</button></footer></section>
 	{:else if tab==='tc'}<section class="panel"><PanelHead icon={Settings2} title="Calibrate TC" text="Fixed TC module 206: range 400015, calibration 400016 and current 400004."/><div class="body"><div class="form-grid"><label>Serial port<select bind:value={bridgeId}>{#each ports as port}<option value={port.id}>{portLabel(port.id)}</option>{/each}</select></label><label>Transformer Range<input type="number" min="0" max="65535" bind:value={tcRange}/></label><label>Calibration Adjustment<input type="number" min="-32767" max="32767" bind:value={tcCalibration}/></label><label>Module ID<input value="206" disabled/></label></div><Status title="TC task status" state={tc?.state??'idle'} task={tc?.type} errorText={tc?.error}/><div class="result-grid"><Result label="Transformer Range" value={tc?.transformerRange??'—'}/><Result label="Calibration" value={tc?.calibrationSigned??'—'}/><Result label="Latest Current" value={tc?.latestCurrentAmps===null||tc?.latestCurrentAmps===undefined?'—':`${tc.latestCurrentAmps.toFixed(3)} A`}/><Result label="Current Samples" value={`${tc?.successfulCurrentSamples??0} / 20`}/></div><Log value={tc?.output}/></div><footer><button class="secondary" disabled={!bridgeId||busy} onclick={()=>startTc('read-range')}>Read Range</button><button class="secondary" disabled={!bridgeId||busy} onclick={()=>startTc('write-range')}>Write Range</button><button class="primary" disabled={!bridgeId||busy} onclick={()=>startTc('read-current')}>Read Current 20s</button><button class="primary" disabled={!bridgeId||busy} onclick={()=>startTc('calibrate')}>Calibrate TC</button><button class="danger" disabled={!tc?.running} onclick={stopTask}>Stop</button></footer></section>
 	{:else if tab==='address'}<section class="panel"><PanelHead icon={Settings2} title="Change TA / TC module address" text="Change a physical Modbus RTU module ID on the selected serial port."/><div class="body"><p class="address-warning">This changes the module only. BMS polling configuration is not updated. A module changed away from its configured ID may disappear from monitoring until polling is configured to match or its original ID is restored. TC polling currently uses ID 206.</p><div class="form-grid"><label>Serial port<select bind:value={bridgeId}>{#each ports as port}<option value={port.id}>{portLabel(port.id)}</option>{/each}</select></label><label>Module type<select value={moduleType} onchange={e=>selectModuleType(e.currentTarget.value as 'TA'|'TC')}><option value="TA">TA cell module</option><option value="TC">TC string module</option></select></label><label>Current module ID<input type="number" min="1" max="247" bind:value={oldId}/></label><label>New module ID<input type="number" min="1" max="247" bind:value={newId}/></label></div><Status title="Address change status" state={address?.state??'idle'} task={address?.type} errorText={address?.error}/><div class="result-grid"><Result label="Phase" value={address?.phase??'—'}/><Result label="Verification" value={address?.verification??'—'}/><Result label="Old → New" value={address?.oldId&&address?.newId?`${address.oldId} → ${address.newId}`:'—'}/><Result label="Serial bridge" value={address?.bridgeId??'—'}/></div><Log value={address?.output}/></div><footer><button class="primary" disabled={!bridgeId||busy||address?.running} onclick={changeAddress}>Change module address</button><button class="danger" disabled={!address?.running} onclick={stopTask}><Square size={15}/>Stop</button></footer></section>
 	{/if}</section>
