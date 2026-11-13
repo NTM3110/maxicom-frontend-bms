@@ -37,6 +37,7 @@
 		type CalibrationAllowedAction,
 		type CalibrationEventDetail,
 		type CalibrationEventSummary,
+		type CreateCalibrationEventInput,
 		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample,
 		type DischargeCurrentDirection
 	} from '$lib/services/bms-api';
@@ -76,7 +77,8 @@
 	let reportOpen = $state(false);
 	let baselinePreviewOpen = $state(false);
 	let initialBaselineTicket = $state<InitialBaselineDemoTicket | null>(null);
-	let selectedCreateType = $state<'INITIAL_BASELINE' | 'MONTHLY_INSPECTION'>('MONTHLY_INSPECTION');
+	let selectedCreateType = $state<CreateCalibrationEventInput['eventType']>('MONTHLY_INSPECTION');
+	let targetDodPercent = $state<number | undefined>(undefined);
 	let selectedString = $derived(strings.find((item) => item.stringIndex === selectedStringIndex) ?? null);
 	let currentDirection = $derived<DischargeCurrentDirection>(selectedString?.dischargeCurrentDirection ?? 'POSITIVE');
 	let currentStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === event?.currentStageId) ?? null);
@@ -317,15 +319,29 @@
 
 	async function createDraft() {
 		if (!selectedStringIndex || mutating) return;
+		const common = { stringIndex: selectedStringIndex, currentDirection };
+		let input: CreateCalibrationEventInput;
+		switch (selectedCreateType) {
+			case 'INITIAL_BASELINE':
+				input = { ...common, eventType: selectedCreateType, dischargeMethod: 'C10', dischargeEndpointMode: 'FULL_CUTOFF' };
+				break;
+			case 'MONTHLY_INSPECTION':
+				input = { ...common, eventType: selectedCreateType };
+				break;
+			case 'SIX_MONTH_INSPECTION':
+				if (targetDodPercent === undefined || !Number.isFinite(targetDodPercent)
+					|| targetDodPercent < 35 || targetDodPercent > 65) return;
+				input = { ...common, eventType: selectedCreateType, targetDodPercent };
+				break;
+		}
 		mutating = true;
 		error = '';
 		notice = '';
 		try {
-			const created = selectedCreateType === 'INITIAL_BASELINE'
-				? await createCalibrationEvent({ stringIndex: selectedStringIndex, eventType: 'INITIAL_BASELINE', currentDirection, dischargeMethod: 'C10', dischargeEndpointMode: 'FULL_CUTOFF' })
-				: await createCalibrationEvent({ stringIndex: selectedStringIndex, eventType: 'MONTHLY_INSPECTION', currentDirection });
+			const created = await createCalibrationEvent(input);
 			applyEvent(created, true);
 			workflowOpen = false;
+			if (input.eventType === 'SIX_MONTH_INSPECTION') targetDodPercent = undefined;
 			notice = `Draft event ${created.calibrationEventId} was created.`;
 		} catch (cause) {
 			error = message(cause);
@@ -334,12 +350,8 @@
 		}
 	}
 
-	function changeCreateType(eventType: 'INITIAL_BASELINE' | 'MONTHLY_INSPECTION') {
+	function changeCreateType(eventType: CreateCalibrationEventInput['eventType']) {
 		selectedCreateType = eventType;
-	}
-
-	function createSelectedEvent(eventType: 'INITIAL_BASELINE' | 'MONTHLY_INSPECTION') {
-		void createDraft();
 	}
 
 	function updateInitialBaselineTicket(ticket: InitialBaselineDemoTicket) {
@@ -390,31 +402,7 @@
 		}
 	}
 
-	async function startDraftFromManagement(calibrationEventId: number) {
-		if (loading || mutating) return;
-		loading = true;
-		error = '';
-		notice = '';
-		try {
-			let draft = event?.calibrationEventId === calibrationEventId ? event : null;
-			if (!draft) {
-				selectedEventId = calibrationEventId;
-				const request = beginEventDetailRequest(calibrationEventId);
-				const detail = await getCalibrationEvent(calibrationEventId);
-				if (!applyEventDetailReadback(detail, request, true)) return;
-				draft = detail;
-			} else {
-				applyEvent(draft, true);
-			}
-			// startEvent owns the mutation guard; loading only protects the lookup.
-			loading = false;
-			await startEvent();
-		} catch (cause) {
-			error = message(cause);
-		} finally {
-			loading = false;
-		}
-	}
+
 
 	function changeString(value: number) {
 		selectedStringIndex = value;
@@ -1077,8 +1065,8 @@
 
 
 	{#if !workflowOpen && !reportOpen && !baselinePreviewOpen}
-		<CalibrationEventManagement {canOperate} {strings} {selectedStringIndex} {events} {selectedEventId} {currentDirection} {selectedCreateType} {initialBaselineTicket} {loading} {mutating}
-			onStringChange={changeString} onCreateTypeChange={changeCreateType} onEventSelect={changeSelectedEvent} onStartDraft={startDraftFromManagement} onCreate={createSelectedEvent} onDemo={startInitialBaselineDemo} onResumeInitialBaseline={resumeInitialBaselineTicket} onRemoveInitialBaseline={removeInitialBaselineTicket} onReload={loadLatest} />
+		<CalibrationEventManagement {canOperate} {strings} {selectedStringIndex} {events} {selectedEventId} {currentDirection} {selectedCreateType} {targetDodPercent} {initialBaselineTicket} {loading} {mutating}
+			onStringChange={changeString} onCreateTypeChange={changeCreateType} onEventSelect={changeSelectedEvent} onReviewDraft={changeSelectedEvent} onTargetDodChange={(value) => targetDodPercent = value} onCreate={createDraft} onDemo={startInitialBaselineDemo} onResumeInitialBaseline={resumeInitialBaselineTicket} onRemoveInitialBaseline={removeInitialBaselineTicket} onReload={loadLatest} />
 	{/if}
 
 	{#if baselinePreviewOpen}
@@ -1090,10 +1078,29 @@
 			<button type="button" class="secondary" disabled={mutating} onclick={setActiveBaseline}>Use as capacity reference</button>
 		{/if}
 		<CalibrationEventReport {event} onBack={returnToManagement} />
+	{:else if event?.status === 'DRAFT' && canOperate}
+		<article class="panel event-summary">
+			<div class="section-head"><div><span class="eyebrow">DRAFT #{event.calibrationEventId}</span><h3>{event.eventType.replaceAll('_', ' ')}</h3></div></div>
+			<dl>
+				<div><dt>String</dt><dd>{event.configuration.stringKey}</dd></div>
+				<div><dt>Cells</dt><dd>{event.configuration.cellCount}</dd></div>
+				<div><dt>Rated capacity</dt><dd>{event.configuration.ratedCapacityAh} Ah</dd></div>
+				<div><dt>Float voltage</dt><dd>{event.configuration.floatVoltagePerCell} V per cell</dd></div>
+				<div><dt>Boost voltage</dt><dd>{event.configuration.boostVoltagePerCell} V per cell</dd></div>
+				{#if event.eventType === 'SIX_MONTH_INSPECTION'}
+					<div><dt>Frozen capacity reference</dt><dd>Initial Baseline #{event.referenceCalibrationEventId} · {event.configuration.referenceBaselineAh} Ah</dd></div>
+					<div><dt>Target depth of discharge</dt><dd>{event.configuration.targetDodPercent}%</dd></div>
+				{/if}
+			</dl>
+			{#if event.blockers.length}
+				<ul>{#each event.blockers as blocker}<li>{blocker.replaceAll('_', ' ').toLowerCase()}</li>{/each}</ul>
+			{/if}
+			<button type="button" class="primary start" disabled={loading || mutating || event.blockers.length > 0} onclick={startEvent}><Play size={17} />Start event</button>
+		</article>
 	{:else if !workflowOpen && loading && !event}
 		<section class="panel empty"><RefreshCw size={23} class="spinning" /><strong>Loading calibration state…</strong></section>
 	{:else if !workflowOpen && !event}
-		<section class="panel empty"><BatteryCharging size={28} /><strong>No Calibration Event found</strong><span>Create a Monthly Inspection draft to begin a new lifecycle.</span></section>
+		<section class="panel empty"><BatteryCharging size={28} /><strong>No Calibration Event found</strong></section>
 	{:else if workflowOpen && event}
 		<article class="panel event-summary">
 			<div class="section-head"><div><span class="eyebrow">EVENT #{event.calibrationEventId}</span><h3>{selectedString?.id ?? event.configuration.stringKey}</h3></div><span class:active={event.status === 'ACTIVE'} class="status">{event.status}</span></div>
@@ -1103,7 +1110,6 @@
 				<div><dt>Current stage</dt><dd>{currentStage ? stageLabel(currentStage) : 'Not started'}</dd></div>
 				<div><dt>Created by</dt><dd>{event.createdByName}</dd></div>
 			</dl>
-			{#if event.status === 'DRAFT'}<button class="primary start" disabled={loading || mutating} onclick={startEvent}><Play size={17} />Start event at version {event.eventVersion}</button>{/if}
 		</article>
 
 		{#if event.stages.length === 0}
