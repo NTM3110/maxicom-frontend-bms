@@ -306,6 +306,9 @@ export type ConfigureActiveVocDeadbandInput={calibrationEventId:number;calibrati
 export type ConfigureCalibrationDischargeSafetyFloorInput={calibrationEventId:number;calibrationStageId:number;expectedEventVersion:number;safetyFloorVoltagePerCell:number};
 export type ConfigureCalibrationDischargeMonitorInput={calibrationEventId:number;calibrationStageId:number;expectedEventVersion:number;safetyFloorVoltagePerCell:number;maxWrongCurrentDirectionSamples:number};
 export async function listCalibrationEvents(stringIndex?:number){const response=await bmsRpc<{events?:CalibrationEventSummary[]}>('bms.calibration.list',stringIndex===undefined?{}:{stringIndex});return response.events??[];}
+export function selectCalibrationBaseline(stringIndex: number, calibrationEventId: number) {
+	return bmsRpc<CalibrationEventDetail>('bms.calibration.selectBaseline', { stringIndex, calibrationEventId });
+}
 export function getCalibrationEvent(calibrationEventId:number){return bmsRpc<CalibrationEventDetail>('bms.calibration.get',{calibrationEventId});}
 export async function loadCalibrationSamples(calibrationEventId:number){const response=await bmsRpc<{samples?:CalibrationSample[]}>('bms.calibration.samples',{calibrationEventId});return response.samples??[];}
 export function loadCalibrationHistory(calibrationEventId:number){return bmsRpc<CalibrationHistory>('bms.calibration.history',{calibrationEventId});}

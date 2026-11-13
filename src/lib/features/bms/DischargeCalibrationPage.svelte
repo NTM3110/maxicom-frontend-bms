@@ -27,6 +27,7 @@
 		loadCalibrationSamples,
 		monthlyInspectionAssessment,
 		redoCalibrationStage,
+		selectCalibrationBaseline,
 		startCalibrationEvent,
 		startCalibrationProcess,
 		completeCalibrationProcess,
@@ -39,7 +40,8 @@
 		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample,
 		type DischargeCurrentDirection
 	} from '$lib/services/bms-api';
-	let { initialStringIndex = 0, initialEventId = 0, canOperate = true }: { initialStringIndex?: number; initialEventId?: number; canOperate?: boolean } = $props();
+
+	let { initialStringIndex = 0, initialEventId = 0, canOperate = true, canSelectBaseline = false }: { initialStringIndex?: number; initialEventId?: number; canOperate?: boolean; canSelectBaseline?: boolean } = $props();
 
 	let strings = $state<BatteryString[]>([]);
 	let selectedStringIndex = $state(0);
@@ -180,6 +182,23 @@
 			error = message(cause);
 		} finally {
 			loading = false;
+		}
+	}
+
+	async function setActiveBaseline() {
+		if (!event?.referenceCurve || !selectedStringIndex || mutating || event.referenceCurve.activeBaseline) return;
+		const eventId = event.calibrationEventId;
+		if (!window.confirm(`Use Initial Baseline #${eventId} as the capacity reference for this string?`)) return;
+		const request = beginEventDetailRequest(eventId);
+		mutating = true;
+		error = '';
+		try {
+			const detail = await selectCalibrationBaseline(selectedStringIndex, eventId);
+			applyEventDetailReadback(detail, request, true);
+		} catch (cause) {
+			error = message(cause);
+		} finally {
+			mutating = false;
 		}
 	}
 
@@ -1067,6 +1086,9 @@
 	{:else if workflowOpen && event?.eventType === 'INITIAL_BASELINE' && realInitialBaselineTicket && realInitialBaselineAdapter}
 		{#key event.calibrationEventId}<InitialBaselinePreview stringId={selectedString?.id ?? event.configuration.stringKey} batteryString={selectedString} ticket={realInitialBaselineTicket} real={realInitialBaselineAdapter} onTicketChange={() => {}} onBack={returnToManagement} />{/key}
 	{:else if reportOpen && event?.closedAt}
+		{#if canSelectBaseline && event.referenceCurve && !event.referenceCurve.activeBaseline}
+			<button type="button" class="secondary" disabled={mutating} onclick={setActiveBaseline}>Use as capacity reference</button>
+		{/if}
 		<CalibrationEventReport {event} onBack={returnToManagement} />
 	{:else if !workflowOpen && loading && !event}
 		<section class="panel empty"><RefreshCw size={23} class="spinning" /><strong>Loading calibration state…</strong></section>

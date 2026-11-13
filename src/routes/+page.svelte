@@ -283,7 +283,7 @@
 			{:else if activeItem.id === 'wika'}
 				<DeviceConfigurationPage kind="wika" config={deviceConfig} />
 			{:else if activeItem.id === 'calibration'}
-				<DischargeCalibrationPage initialStringIndex={calibrationStringIndex} initialEventId={calibrationEventId} canOperate={canOperateBms} />
+				<DischargeCalibrationPage initialStringIndex={calibrationStringIndex} initialEventId={calibrationEventId} canOperate={canOperateBms} canSelectBaseline={canAdministerBms} />
 			{:else if activeItem.id === 'assets'}
 				<AssetManagementPage canEdit={canAdministerBms} onOpenReport={openCalibrationReport} />
 			{:else if activeItem.id === 'alerts'}
