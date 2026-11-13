@@ -425,7 +425,7 @@ export type BmsAssetStringResult = {
     reference?: BmsAssetTestReference | null;
 };
 export type BmsAssetSaveResult = { siteProfile: BmsSiteProfile; stringProfile?: BmsDeviceProfile; updatedAt: string };
-export type BmsSohHistoryPoint = { soh: number; measuredAt: string; source: string };
+export type BmsSohHistoryPoint = { soh: number; measuredAt: string; source: string; sourceEventId?: number | null };
 export function getBmsAssetSite(): Promise<BmsAssetSiteResult> {
 	return bmsRpc<BmsAssetSiteResult>('bms.assets.site.get');
 }
