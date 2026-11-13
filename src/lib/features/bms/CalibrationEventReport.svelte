@@ -30,6 +30,12 @@
 	let monthlyAssessment = $derived(monthlyInspectionAssessment(monthlyStage?.properties ?? null));
 	let finalizedSample = $derived(selectFinalizedMonthlySample(monthlySamples, monthlyAssessment.snapshotSequence));
 
+	let sixMonthSample = $derived.by(() => {
+		const report = history?.report?.data as { dischargeResult?: { id?: number } } | null;
+		return samples.find(sample => sample.sampleId === report?.dischargeResult?.id
+			&& sample.persistenceReason === 'TARGET_DOD') ?? null;
+	});
+
 	onMount(() => { void loadPersistedMeasurements(); });
 
 	async function loadPersistedMeasurements() {
@@ -122,6 +128,20 @@
 
 	{#if event.eventType === 'INITIAL_BASELINE'}
 		<InitialBaselineEventReport {event} {samples} {history} loading={loadingMeasurements} error={measurementError} />
+	{/if}
+
+	{#if event.eventType === 'SIX_MONTH_INSPECTION'}
+		<section class="report-section" aria-labelledby="report-six-month">
+			<h4 id="report-six-month">Six-month discharge result</h4>
+			<dl class="summary-grid">
+				<div><dt>Reference baseline</dt><dd>{event.referenceCalibrationEventId ? `#${event.referenceCalibrationEventId}` : '—'}</dd></div>
+				<div><dt>Target DoD</dt><dd>{number(typeof event.configuration.targetDodPercent === 'number' ? event.configuration.targetDodPercent : null, '%')}</dd></div>
+				<div><dt>Discharged capacity at target</dt><dd>{number(sixMonthSample?.rawUsedAh ?? null, 'Ah')}</dd></div>
+				<div><dt>Saved sample</dt><dd>{sixMonthSample ? `#${sixMonthSample.sampleId}` : '—'}</dd></div>
+			</dl>
+			{#if measurementError}<p class="measurement-error">{measurementError}</p>{/if}
+			{#if sixMonthSample}<CalibrationSampleSettings settings={sixMonthSample.usedConfig} />{/if}
+		</section>
 	{/if}
 
 	{#if event.eventType === 'MONTHLY_INSPECTION'}
