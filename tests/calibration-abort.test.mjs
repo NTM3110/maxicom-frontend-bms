@@ -8,7 +8,7 @@ import ts from 'typescript';
 const source = readFileSync(new URL('../src/lib/features/bms/DischargeCalibrationPage.svelte', import.meta.url), 'utf8');
 const script = source.match(/<script lang="ts">([\s\S]*?)<\/script>/)[1];
 const parsed = ts.createSourceFile('calibration.ts', script, ts.ScriptTarget.Latest, true);
-const names = new Set(['viewingCurrentStage', 'stageIsMutable', 'canAbortCurrentEvent', 'actionReady', 'actionInMutableScope']);
+const names = new Set(['viewingCurrentStage', 'stageIsMutable', 'canAbortCurrentEvent', 'actionReady', 'actionInMutableScope', 'applyEvent', 'manualProcessPrerequisites']);
 const statements = parsed.statements.filter((statement) =>
     ts.isFunctionDeclaration(statement) ? names.has(statement.name?.text)
         : ts.isVariableStatement(statement) && statement.declarationList.declarations.some((declaration) => names.has(declaration.name.getText(parsed))));
@@ -45,4 +45,35 @@ test('Abort retains backend denial, closed/current stage, reason and acknowledge
     }
     const { guards, action } = fixture();
     assert.equal(guards.actionReady({ ...action, enabled: false }), false);
+});
+
+test('An authoritative close switches an open Initial Baseline workflow to the stopped summary', () => {
+    const active = { calibrationEventId: 42, currentStageId: 12, eventType: 'INITIAL_BASELINE', closedAt: null };
+    const stopped = { ...active, currentStageId: null, status: 'ABORTED', closedAt: '2026-11-15T00:00:00Z' };
+    const context = {
+        active, stopped, currentStage: { calibrationStageId: 12, state: 'BLOCKED' }, viewedStage: null,
+        $derived: (value) => value, event: active, events: [active], selectedEventId: 42, viewedStageId: 12,
+        workflowOpen: true, reportOpen: false, pendingDangerAction: { actionCode: 'ABORT_EVENT' },
+        sameCalibrationCurve: () => true
+    };
+    runInNewContext(`${outputText}\napplyEvent(stopped, true, false);`, context);
+    assert.equal(context.workflowOpen, false);
+    assert.equal(context.reportOpen, true);
+    assert.equal(context.event, stopped);
+    assert.equal(context.pendingDangerAction, null);
+});
+
+test('manual start follows calibration process order and operator confirmations', () => {
+    const context = { currentStage: null, viewedStage: null, event: null, $derived: (value) => value };
+    runInNewContext(`${outputText}
+globalThis.prerequisites = manualProcessPrerequisites;`, context);
+    const first = (type, state = 'NOT_STARTED') => ({ order: 0, type, state });
+    const prerequisites = context.prerequisites;
+    assert.deepEqual(Array.from(prerequisites(first('COOL_DOWN_TO_AMBIENT'))), ['CHARGER_MCB_OPEN_FOR_COOLDOWN']);
+    assert.deepEqual(Array.from(prerequisites(first('RECOVERY_CHARGE_TO_VBOOST'))), [
+        'RECOVERY_CHARGE_SETPOINTS_REVIEWED', 'RECOVERY_CHARGER_MCB_CLOSED_CONFIRMED'
+    ]);
+    assert.equal(prerequisites(first('RECOVERY_FLOAT_STABILIZATION')), null);
+    assert.equal(prerequisites(first('CONTROLLED_DISCHARGE', 'ACTIVE')), null);
+    assert.equal(prerequisites(first('CONTROLLED_DISCHARGE')).length, 0);
 });

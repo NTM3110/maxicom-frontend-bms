@@ -1,4 +1,4 @@
-import type { BmsAlarmOccurrence } from './bms-api';
+import type { BmsAlarmOccurrence, BmsMonitoringFrame } from './bms-api';
 
 type AlarmCondition = Pick<BmsAlarmOccurrence, 'alarm' | 'conditionActive'>;
 
@@ -30,4 +30,15 @@ export function countFleetActiveAlarms(stringKeys: readonly string[], alarmsBySt
 export function initialAlarmStringKey(strings: readonly { id: string }[], requestedKey: string): string {
     if (requestedKey) return strings.some((item) => item.id === requestedKey) ? requestedKey : '';
     return strings[0]?.id ?? '';
+}
+
+export function alarmOccurrenceEvaluation(
+    frame: Pick<BmsMonitoringFrame, 'stale' | 'alarmEvaluations' | 'cellResistanceEvaluations'> | null,
+    occurrence: Pick<BmsAlarmOccurrence, 'alarm' | 'cellIndex'>
+) {
+    if (!frame || frame.stale) return 'UNAVAILABLE';
+    if (occurrence.alarm === 'CELL_RESISTANCE' && occurrence.cellIndex != null && frame.cellResistanceEvaluations) {
+        return frame.cellResistanceEvaluations[occurrence.cellIndex] ?? 'UNAVAILABLE';
+    }
+    return frame.alarmEvaluations[occurrence.alarm];
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { countActiveAlarms, initialAlarmStringKey } from '$lib/services/bms-alarm-summary';
+    import { alarmOccurrenceEvaluation, countActiveAlarms, initialAlarmStringKey } from '$lib/services/bms-alarm-summary';
     import { AlertTriangle, BellRing, RefreshCw, ShieldAlert } from '@lucide/svelte';
     import {
         getBmsStringTelemetry,
@@ -30,6 +30,7 @@
     const regularAlarms = $derived(alarms.filter((alarm) => alarm.alarm !== 'SENSOR_MODULE_FAILURE'));
     const sensorFrameDetails = $derived(frame?.alarmDetails.filter((detail) => detail.alarm === 'SENSOR_MODULE_FAILURE') ?? []);
     const liveStateUnavailable = $derived(!frame || frame.stale);
+    const invalidEvaluations = $derived(Object.entries(frame?.alarmEvaluations ?? {}).filter(([, status]) => status === 'INVALID').map(([alarm]) => label(alarm)));
     const unavailableEvaluations = $derived(Object.entries(frame?.alarmEvaluations ?? {}).filter(([, status]) => status === 'UNAVAILABLE').map(([alarm]) => label(alarm)));
     const activeCount = $derived(countActiveAlarms(alarms));
     const clearedCount = $derived(regularAlarms.filter((alarm) => !!alarm.clearedAt).length + (sensorFailures.length > 0 && sensorFailures.every((alarm) => !!alarm.clearedAt) ? 1 : 0));
@@ -133,10 +134,6 @@
     function number(value: number | null, suffix = '') {
         return value === null ? '—' : `${value.toLocaleString(undefined, { maximumFractionDigits: 3 })}${suffix}`;
     }
-
-    function evaluationUnavailable(alarm: string) {
-        return liveStateUnavailable || frame?.alarmEvaluations[alarm] === 'UNAVAILABLE';
-    }
 </script>
 
 <section class="page">
@@ -172,6 +169,9 @@
     {:else}
         {#if !frame}
             <div class="message warning reference-warning"><AlertTriangle size={17} />Live monitoring metadata unavailable. Persisted alarm occurrences remain available.</div>
+        {/if}
+        {#if invalidEvaluations.length}
+            <div class="message warning"><AlertTriangle size={17} />Missing or invalid alarm reference: {invalidEvaluations.join(', ')}.</div>
         {/if}
         {#if unavailableEvaluations.length}
             <div class="message warning"><AlertTriangle size={17} />Evaluation unavailable: {unavailableEvaluations.join(', ')}. Existing occurrences retain their last known condition; unavailable does not mean cleared.</div>
@@ -242,9 +242,11 @@
                         </article>
                     {/if}
                     {#each regularAlarms as alarm (alarm.id)}
+                        {@const evaluation = alarmOccurrenceEvaluation(frame, alarm)}
+                        {@const evaluationUnavailable = evaluation === 'UNAVAILABLE' || evaluation === 'INVALID'}
                         <article class="occurrence" class:condition-active={alarm.conditionActive}>
                             <div class="occurrence-main">
-                                <div class="identity"><span class="status" class:active={alarm.conditionActive}>{alarm.conditionActive ? evaluationUnavailable(alarm.alarm) ? 'LAST KNOWN ACTIVE' : 'ACTIVE' : alarm.status}</span><strong>{label(alarm.alarm)}</strong><small>#{alarm.id} · {alarm.subjectKey}{#if evaluationUnavailable(alarm.alarm)} · evaluation unavailable{/if}</small></div>
+                                <div class="identity"><span class="status" class:active={alarm.conditionActive}>{alarm.conditionActive ? evaluationUnavailable ? 'LAST KNOWN ACTIVE' : 'ACTIVE' : alarm.status}</span><strong>{label(alarm.alarm)}</strong><small>#{alarm.id} · {alarm.subjectKey}{#if evaluation === 'INVALID'} · missing or invalid reference{:else if evaluationUnavailable} · evaluation unavailable{/if}</small></div>
                                 <dl>
                                     <div><dt>Raised</dt><dd>{date(alarm.raisedAt)}</dd></div>
                                     <div><dt>Observed at raise</dt><dd>{number(alarm.triggerObservedValue)}{#if alarm.triggerObservedValue != null && alarm.unit} {alarm.unit}{/if}</dd></div>
@@ -263,6 +265,9 @@
                                 <div class="detail-grid">
                                     <div><span>Trigger reason</span><strong>{alarm.triggerReason ?? '—'}</strong></div>
                                     <div><span>Trigger frame</span><strong>{alarm.triggerGeneration ?? '—'} / {alarm.triggerSequence ?? '—'} · {date(alarm.triggerCapturedAt)}</strong></div>
+                                    {#if alarm.activeCalibration?.calibrationEventId != null}
+                                        <div><span>Calibration at raise</span><strong>#{alarm.activeCalibration.calibrationEventId}{#if alarm.activeCalibration.processType} · {label(alarm.activeCalibration.processType)}{/if}{#if alarm.activeCalibration.processAttemptNumber != null} · attempt {alarm.activeCalibration.processAttemptNumber}{/if}</strong></div>
+                                    {/if}
                                     <div><span>Condition cleared</span><strong>{date(alarm.conditionClearedAt)}</strong></div>
                                     <div><span>Occurrence closed</span><strong>{date(alarm.clearedAt)}</strong></div>
                                     <div><span>Lifecycle policy</span><strong>v{alarm.policyVersion} · raise {alarm.raiseSamples} / clear {alarm.clearSamples}</strong></div>

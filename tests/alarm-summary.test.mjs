@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/lib/services/bms-alarm-summary.ts', 
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
 const exports = {};
 runInNewContext(outputText, { exports });
-const { countActiveAlarms, countFleetActiveAlarms, initialAlarmStringKey } = exports;
+const { countActiveAlarms, countFleetActiveAlarms, initialAlarmStringKey, alarmOccurrenceEvaluation } = exports;
 const active = (alarm = 'CELL_TEMPERATURE') => ({ alarm, conditionActive: true });
 
 test('fleet header totals alarms, rather than the number of strings with alarms', () => {
@@ -54,4 +54,20 @@ test('a removed requested string never silently selects a different string', () 
     assert.equal(initialAlarmStringKey([{ id: 'str1' }], 'str2'), '');
     assert.equal(initialAlarmStringKey([], 'str2'), '');
     assert.equal(initialAlarmStringKey([], ''), '');
+});
+
+test('resistance occurrence shows the evaluation of its own cell', () => {
+    const occurrence = (cellIndex) => ({ alarm: 'CELL_RESISTANCE', cellIndex });
+    const frame = {
+        stale: false,
+        alarmEvaluations: { CELL_RESISTANCE: 'AVAILABLE' },
+        cellResistanceEvaluations: { 1: 'AVAILABLE', 2: 'INVALID', 3: 'UNAVAILABLE' }
+    };
+    assert.equal(alarmOccurrenceEvaluation(frame, occurrence(1)), 'AVAILABLE');
+    assert.equal(alarmOccurrenceEvaluation(frame, occurrence(2)), 'INVALID');
+    assert.equal(alarmOccurrenceEvaluation(frame, occurrence(3)), 'UNAVAILABLE');
+    assert.equal(alarmOccurrenceEvaluation(frame, occurrence(4)), 'UNAVAILABLE');
+    assert.equal(alarmOccurrenceEvaluation(null, occurrence(2)), 'UNAVAILABLE');
+    assert.equal(alarmOccurrenceEvaluation({ ...frame, stale: true }, occurrence(2)), 'UNAVAILABLE');
+    assert.equal(alarmOccurrenceEvaluation({ ...frame, cellResistanceEvaluations: undefined }, occurrence(2)), 'AVAILABLE');
 });

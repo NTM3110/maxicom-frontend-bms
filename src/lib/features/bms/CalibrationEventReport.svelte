@@ -20,6 +20,10 @@
 	let history = $state<CalibrationHistory | null>(null);
 	let loadingMeasurements = $state(true);
 	let measurementError = $state('');
+	let historyError = $state('');
+	let aborted = $derived(event.status === 'ABORTED');
+	let abort = $derived(history?.transitions.find((item) => item.action === 'ABORT_EVENT'));
+	let abortEvidence = $derived(abort?.evidence as { safetyState?: string } | null | undefined);
 	let monthlyStage = $derived(event.stages.find((stage) => stage.type === 'MONTHLY_INSPECTION') ?? null);
 	let monthlySamples = $derived(monthlyStage
 		? samples.filter((sample) => sample.calibrationStageId === monthlyStage.calibrationStageId)
@@ -41,18 +45,18 @@
 	async function loadPersistedMeasurements() {
 		loadingMeasurements = true;
 		measurementError = '';
-		try {
-			const [loadedSamples, loadedHistory] = await Promise.all([
-				loadCalibrationSamples(event.calibrationEventId),
-				loadCalibrationHistory(event.calibrationEventId)
-			]);
-			samples = loadedSamples;
-			history = loadedHistory;
-		} catch (cause) {
-			measurementError = cause instanceof Error ? cause.message : 'Unable to load persisted calibration measurements.';
-		} finally {
-			loadingMeasurements = false;
-		}
+		historyError = '';
+		const [loadedSamples, loadedHistory] = await Promise.allSettled([
+			loadCalibrationSamples(event.calibrationEventId),
+			loadCalibrationHistory(event.calibrationEventId)
+		]);
+		if (loadedSamples.status === 'fulfilled') samples = loadedSamples.value;
+		else measurementError = loadedSamples.reason instanceof Error
+			? loadedSamples.reason.message : 'Unable to load persisted calibration measurements.';
+		if (loadedHistory.status === 'fulfilled') history = loadedHistory.value;
+		else historyError = loadedHistory.reason instanceof Error
+			? loadedHistory.reason.message : 'Unable to load calibration history.';
+		loadingMeasurements = false;
 	}
 
 	function stageLabel(stage: CalibrationStage) {
@@ -99,7 +103,7 @@
 <section class="report-page" aria-labelledby="report-heading">
 	<button class="back" type="button" onclick={onBack}><ArrowLeft size={17} />Back to event dashboard</button>
 	<header class="report-head">
-		<div><span class="eyebrow">COMPLETED EVENT REPORT</span><h3 id="report-heading">Event #{event.calibrationEventId}</h3></div>
+		<div><span class="eyebrow">{aborted ? 'STOPPED EVENT SUMMARY' : 'COMPLETED EVENT REPORT'}</span><h3 id="report-heading">Event #{event.calibrationEventId}</h3></div>
 		<span class="status">{event.status}</span>
 	</header>
 
@@ -117,6 +121,32 @@
 		</dl>
 	</section>
 
+	{#if !loadingMeasurements && (measurementError || historyError)}
+		<div class="report-section" role="alert">
+			{#if measurementError}<p class="measurement-error">Measurements: {measurementError}</p>{/if}
+			{#if historyError}<p class="measurement-error">Event history: {historyError}</p>{/if}
+			<button class="back" type="button" onclick={loadPersistedMeasurements}>Reload report data</button>
+		</div>
+	{/if}
+
+	{#if aborted}
+		<section class="report-section" aria-labelledby="report-stop-heading">
+			<h4 id="report-stop-heading">Event stop</h4>
+			{#if loadingMeasurements}
+				<p class="empty-measurements">Loading the event stop record…</p>
+			{:else if !historyError}
+				<dl class="summary-grid">
+					<div><dt>Reason</dt><dd>{text(abort?.reason ?? null)}</dd></div>
+					<div><dt>Stopped by</dt><dd>{text(abort?.actorName ?? abort?.actorId ?? null)}</dd></div>
+					<div><dt>Stopped at</dt><dd>{formatCalibrationTime(abort?.occurredAt ?? event.closedAt)}</dd></div>
+					{#if abortEvidence?.safetyState === 'STOP_UNVERIFIED'}
+						<div><dt>Discharge stop</dt><dd>Unverified</dd></div>
+					{/if}
+				</dl>
+			{/if}
+		</section>
+	{/if}
+
 	<details class="report-section collapsible" aria-labelledby="report-stage-audit">
 		<summary id="report-stage-audit"><span><b>Stage audit</b><small>{event.stages.length} stages · click to expand</small></span><span class="chevron">⌄</span></summary>
 		<div class="details-body table-wrap"><table><thead><tr><th>Stage</th><th>State</th><th>Accepted action</th><th>Actor</th><th>Accepted at</th><th>Result / blocker</th></tr></thead><tbody>
@@ -130,7 +160,7 @@
 		<InitialBaselineEventReport {event} {samples} {history} loading={loadingMeasurements} error={measurementError} />
 	{/if}
 
-	{#if event.eventType === 'SIX_MONTH_INSPECTION'}
+	{#if event.eventType === 'SIX_MONTH_INSPECTION' && !aborted}
 		<section class="report-section" aria-labelledby="report-six-month">
 			<h4 id="report-six-month">Six-month discharge result</h4>
 			<dl class="summary-grid">
@@ -139,12 +169,11 @@
 				<div><dt>Discharged capacity at target</dt><dd>{number(sixMonthSample?.rawUsedAh ?? null, 'Ah')}</dd></div>
 				<div><dt>Saved sample</dt><dd>{sixMonthSample ? `#${sixMonthSample.sampleId}` : '—'}</dd></div>
 			</dl>
-			{#if measurementError}<p class="measurement-error">{measurementError}</p>{/if}
 			{#if sixMonthSample}<CalibrationSampleSettings settings={sixMonthSample.usedConfig} />{/if}
 		</section>
 	{/if}
 
-	{#if event.eventType === 'MONTHLY_INSPECTION'}
+	{#if event.eventType === 'MONTHLY_INSPECTION' && !aborted}
 	<section class="report-section" aria-labelledby="report-monthly-assessment">
 		<div class="measurement-head">
 			<div><h4 id="report-monthly-assessment">Monthly Inspection assessment</h4><p>Persisted automatic Stage 2 checkpoint. Missing values were not recorded by the backend.</p></div>
@@ -175,11 +204,9 @@
 		</div>
 		{#if loadingMeasurements}
 			<p class="empty-measurements">Loading persisted measurements…</p>
-		{:else if measurementError}
-			<p class="measurement-error">{measurementError}</p>
-		{:else if !monthlyStage}
+		{:else if !measurementError && !monthlyStage}
 			<p class="empty-measurements">This event has no Monthly Inspection stage.</p>
-		{:else if monthlySamples.length === 0}
+		{:else if !measurementError && monthlySamples.length === 0}
 			<p class="empty-measurements">No persisted measurement snapshot was recorded for Stage 2.</p>
 		{:else if finalizedSample}
 			<div class="measurement-grid">
@@ -219,6 +246,30 @@
 			</tbody></table></div>
 		</section>
 	{/if}
+	{/if}
+
+	{#if aborted && event.eventType !== 'INITIAL_BASELINE' && (history?.evidence.length || samples.length)}
+		<section class="report-section" aria-labelledby="report-stop-records">
+			<h4 id="report-stop-records">Recorded before the stop</h4>
+			{#if history?.evidence.length}
+				<div class="table-wrap">
+					<table><thead><tr><th>Operator record</th><th>Status</th><th>Value</th><th>Actor</th><th>Recorded at</th></tr></thead>
+						<tbody>{#each history.evidence as item}
+							<tr><td>{item.evidenceType}</td><td>{item.status}</td><td>{item.numericValue == null ? text(item.textValue) : number(item.numericValue, item.unit ?? '')}</td><td>{text(item.actorName)}</td><td>{formatCalibrationTime(item.recordedAt)}</td></tr>
+						{/each}</tbody>
+					</table>
+				</div>
+			{/if}
+			{#if samples.length}
+				<div class="table-wrap">
+					<table><thead><tr><th>Sample</th><th>Process attempt</th><th>Measured at</th><th>Quality</th><th>String voltage</th><th>Current</th><th>Recorded configuration</th></tr></thead>
+						<tbody>{#each samples as sample}
+							<tr><td>#{sample.sampleId} · {text(sample.persistenceReason)}</td><td>{sample.processAttemptNumber ?? '—'}</td><td>{formatCalibrationTime(sample.measurementTime)}</td><td>{text(sample.quality)}</td><td>{number(sample.stringVoltageV, 'V')}</td><td>{number(sample.domainCurrentA, 'A')}</td><td><CalibrationSampleSettings settings={sample.usedConfig} /></td></tr>
+						{/each}</tbody>
+					</table>
+				</div>
+			{/if}
+		</section>
 	{/if}
 
 	{#if event.stages.some((stage) => stage.acceptedReason || stage.acknowledgedGaps.length)}

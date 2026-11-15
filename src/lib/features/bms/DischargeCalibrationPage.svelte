@@ -37,6 +37,7 @@
 		type CalibrationAllowedAction,
 		type CalibrationEventDetail,
 		type CalibrationEventSummary,
+		type CalibrationProcess,
 		type CreateCalibrationEventInput,
 		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample,
 		type DischargeCurrentDirection
@@ -85,17 +86,18 @@
 	let viewedStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === viewedStageId) ?? currentStage);
 	let continueAction = $derived(event?.allowedActions.find((action) => action.actionCode === 'COMPLETE_STAGE') ?? null);
 	let viewingCurrentStage = $derived(!!viewedStage && viewedStage.calibrationStageId === event?.currentStageId);
+	let currentDischarge = $derived(event?.processes.find((process) =>
+		process.calibrationStageId === currentStage?.calibrationStageId && process.type === 'CONTROLLED_DISCHARGE'));
+	let safetyStoppedCurrentStage = $derived(currentDischarge?.dischargeRuntime?.safetyState === 'STOP_CONFIRMED'
+		? currentStage : null);
 	let stageIsMutable = $derived(viewingCurrentStage && !event?.closedAt && !!viewedStage
 		&& !['NOT_STARTED', 'COMPLETED', 'SKIPPED', 'FAILED'].includes(viewedStage.state));
 	let canAbortCurrentEvent = $derived(viewingCurrentStage && !!event && !event.closedAt
 		&& event.allowedActions.some((action) => action.actionCode === 'ABORT_EVENT'));
 	let canRedoViewedStage = $derived(!!event && !!viewedStage && !!currentStage && !event.closedAt
 		&& ['ACTIVE', 'BLOCKED', 'REVALIDATION_REQUIRED'].includes(event.status)
-		&& viewedStage.state === 'COMPLETED' && viewedStage.order < currentStage.order);
-	let safetyStoppedCurrentStage = $derived(event?.eventType === 'INITIAL_BASELINE' && currentStage?.type === 'DISCHARGE'
-		&& event.processes.some((process) => process.calibrationStageId === currentStage?.calibrationStageId
-			&& process.type === 'CONTROLLED_DISCHARGE' && process.dischargeRuntime?.safetyState === 'STOP_CONFIRMED')
-		? currentStage : null);
+		&& ((viewedStage.state === 'COMPLETED' && viewedStage.order < currentStage.order)
+			|| viewedStage.calibrationStageId === safetyStoppedCurrentStage?.calibrationStageId));
 	let initialBaselineRedoStage = $derived(event?.eventType === 'INITIAL_BASELINE' && currentStage
 		? safetyStoppedCurrentStage ?? event.stages.filter((stage) => stage.state === 'COMPLETED' && stage.order < currentStage.order).at(-1) ?? null
 		: null);
@@ -116,7 +118,7 @@
 		onLoadCurvePoints: loadRealInitialBaselineCurvePoints,
 		onStartControlledDischarge: startRealInitialBaselineControlledDischarge,
 		onCompleteProcess: completeRealInitialBaselineProcess,
-		onConfirmDischargeStopped: confirmRealInitialBaselineDischargeStopped,
+		onConfirmDischargeStopped: confirmDischargeStopped,
 		onContinue: continueRealInitialBaseline,
 		onExecuteAction: executeRealInitialBaselineAction, onRedoStage: redoRealInitialBaselineStage,
 		canRedoStage: canRedoInitialBaselineStage
@@ -231,6 +233,10 @@
 		const previousCurve = event?.referenceCurve;
 		event = detail;
 		selectedEventId = detail.calibrationEventId;
+		if (workflowOpen && detail.closedAt) {
+			workflowOpen = false;
+			reportOpen = true;
+		}
 		const existing = events.findIndex((item) => item.calibrationEventId === detail.calibrationEventId);
 		events = existing < 0 ? [detail, ...events] : events.map((item, index) => index === existing ? detail : item);
 		if (resetViewedStage || (wasViewingCurrentStage && detail.currentStageId !== previousCurrentStageId)) {
@@ -527,23 +533,40 @@
 	function evidenceTypes(stage: CalibrationStage | null) {
 		if (!stage) return [];
 		return ({
-			PREREQUISITES: ['PREREQUISITES_CONFIRMATION'],
-			INITIAL_CHARGE: ['CHARGER_BOOST_CONFIRMATION'],
-			PRE_DISCHARGE_FLOAT: ['CHARGER_FLOAT_CONFIRMATION'],
-			WAITING_FOR_LOAD: ['LOAD_CONNECTED_CONFIRMATION'],
-			LOAD_DISCONNECT: ['LOAD_DISCONNECTED_CONFIRMATION'],
-			RECHARGE: ['CHARGER_BOOST_CONFIRMATION'],
-			POST_RECHARGE_FLOAT: ['CHARGER_FLOAT_CONFIRMATION'],
-			BASELINE_CAPTURE: ['MIDPOINT_VOLTAGE', 'RIPPLE_BEFORE_LOAD', 'RIPPLE_AFTER_LOAD', 'CHARGER_OUTPUT_VOLTAGE', 'CHARGER_OUTPUT_CURRENT'],
+			PREREQUISITES: ['BATTERY_CHARGER_CONNECTIONS_CHECKED', 'LOAD_MCB_OPEN_CONFIRMED',
+				'SAFETY_VISUAL_INSPECTION_CONFIRMED', 'OPEN_CIRCUIT_VOLTAGE_REVIEWED'],
+			PRE_DISCHARGE_FLOAT: ['CHARGER_MCB_OPEN_FOR_COOLDOWN', 'AMBIENT_TEMPERATURE_REVIEWED', 'COOLDOWN_SAFETY_VALVES_REVIEWED'],
+			WAITING_FOR_LOAD: ['TEST_LOAD_CONNECTED'],
+			DISCHARGE: ['DISCHARGE_CUTOFF_REVIEWED'],
+			LOAD_DISCONNECT: ['TEST_LOAD_DISCONNECTED'],
+			RECHARGE: ['RECOVERY_CHARGE_SETPOINTS_REVIEWED', 'RECOVERY_CHARGER_MCB_CLOSED_CONFIRMED'],
+			POST_RECHARGE_FLOAT: ['RECOVERY_FLOAT_STABILITY_REVIEWED', 'CELL_RESISTANCE_SAMPLE_REVIEWED',
+				'CHARGER_OUTPUT_CURRENT', 'MIDPOINT_VOLTAGE', 'RIPPLE_BEFORE_LOAD'],
 			MONTHLY_INSPECTION: ['HVAC_INSPECTION', 'CONNECTOR_INSPECTION', 'CORROSION_INSPECTION', 'CASE_INSPECTION', 'GROUND_IMBALANCE_INSPECTION'],
 			SIX_MONTH_INSPECTION: ['RIPPLE_BEFORE_LOAD', 'RIPPLE_AFTER_LOAD', 'LINKED_PERIODIC_CAPACITY_RECORD'],
-			COMPLETION: ['RETURN_TO_SERVICE_CONFIRMATION']
+			COMPLETION: ['BASELINE_SUMMARY_REVIEWED', 'RETURN_TO_SERVICE_CONFIRMATION']
 		} as Record<string, string[]>)[stage.type] ?? [];
 	}
 
 	function recordedEvidence(stage: CalibrationStage | null) {
 		const value = stage?.properties?.manualEvidenceTypes;
 		return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+	}
+
+	function manualProcessPrerequisites(process: CalibrationProcess): string[] | null {
+		if (process.order !== 0 || process.state !== 'NOT_STARTED') return null;
+		switch (process.type) {
+			case 'BOOST_CHARGE_TO_VBOOST':
+				return ['CHARGE_SETPOINTS_REVIEWED'];
+			case 'COOL_DOWN_TO_AMBIENT':
+				return ['CHARGER_MCB_OPEN_FOR_COOLDOWN'];
+			case 'CONTROLLED_DISCHARGE':
+				return [];
+			case 'RECOVERY_CHARGE_TO_VBOOST':
+				return ['RECOVERY_CHARGE_SETPOINTS_REVIEWED', 'RECOVERY_CHARGER_MCB_CLOSED_CONFIRMED'];
+			default:
+				return null;
+		}
 	}
 
 	function legacyEvidenceTypes(stage: CalibrationStage | null) {
@@ -557,20 +580,41 @@
 		return event.missingEvidence.filter((type) => owned.has(type));
 	}
 
+	const evidenceUnits: Readonly<Record<string, string>> = {
+		MIDPOINT_VOLTAGE: 'V', RIPPLE_BEFORE_LOAD: 'V', RIPPLE_AFTER_LOAD: 'V', CHARGER_OUTPUT_CURRENT: 'A'
+	};
+
+	function dischargeReviewSampleId() {
+		if (currentDischarge?.state !== 'COMPLETED') return undefined;
+		const runtime: (CalibrationProcess['runtime'] & { endpointSampleId?: number }) | undefined =
+			currentDischarge.runtime ?? undefined;
+		return runtime?.endpointSampleId;
+	}
+
+	function canRecordEvidence(evidenceType: string) {
+		if (!canOperate || !stageIsMutable || currentStage?.state !== 'ACTIVE'
+			|| mutating || recordedEvidence(viewedStage).includes(evidenceType)) return false;
+		if (evidenceType === 'DISCHARGE_CUTOFF_REVIEWED') return dischargeReviewSampleId() != null;
+		const value = evidenceValues[evidenceType]?.trim();
+		return !evidenceUnits[evidenceType] || Boolean(value && Number.isFinite(Number(value)) && Number(value) >= 0);
+	}
+
 	async function recordEvidence(evidenceType: string) {
-		if (!event || !currentStage || !stageIsMutable || mutating) return;
+		if (!event || !currentStage || !canRecordEvidence(evidenceType)) return;
 		mutating = true;
 		error = '';
 		notice = '';
 		try {
 			const input = evidenceValues[evidenceType]?.trim();
+			const unit = evidenceUnits[evidenceType];
 			applyEvent(await appendCalibrationEvidence({
 				calibrationEventId: event.calibrationEventId,
 				calibrationStageId: currentStage.calibrationStageId,
 				expectedEventVersion: event.eventVersion,
 				evidenceType,
 				status: evidenceStatuses[evidenceType] ?? 'PASS',
-				...(evidenceType === 'MIDPOINT_VOLTAGE' && input ? { numericValue: Number(input), unit: 'V' } : { textValue: input || 'Confirmed' })
+				...(unit ? { numericValue: Number(input), unit } : { textValue: input || 'Confirmed' }),
+				...(evidenceType === 'DISCHARGE_CUTOFF_REVIEWED' ? { calibrationSampleId: dischargeReviewSampleId() } : {})
 			}));
 			evidenceValues = { ...evidenceValues, [evidenceType]: '' };
 			notice = `${evidenceType} was saved at event version ${event.eventVersion}.`;
@@ -841,11 +885,11 @@
 		if (!manualCompletionProcess || mutating) return;
 		const type = manualCompletionProcess.type;
 		if (!confirm('Finish this process and save the latest valid battery measurements as evidence?')) return;
-		await mutateRealInitialBaselineProcess(type, true, 'OPERATOR_CONFIRMED');
+		await mutateCalibrationProcess(type, true, 'OPERATOR_CONFIRMED');
 	}
 
-	async function mutateRealInitialBaselineProcess(type: string, complete: boolean, reason?: string) {
-		if (!event || !currentStage || mutating) return;
+	async function mutateCalibrationProcess(type: string, complete: boolean, reason?: string) {
+		if (!canOperate || !event || !currentStage || mutating) return;
 		const process = event.processes.find((item) => item.type === type && item.calibrationStageId === currentStage.calibrationStageId);
 		if (!process || (!complete && process.state !== 'NOT_STARTED') || (complete && process.state !== 'ACTIVE')) return;
 		const previous = event;
@@ -858,7 +902,7 @@
 		finally { mutating = false; }
 	}
 
-	function startRealInitialBaselineProcess(type: string) { void mutateRealInitialBaselineProcess(type, false); }
+	function startRealInitialBaselineProcess(type: string) { void mutateCalibrationProcess(type, false); }
 
 	async function startRealInitialBaselineControlledDischarge() {
 		if (!event || !currentStage || event.eventType !== 'INITIAL_BASELINE' || mutating) return;
@@ -902,17 +946,14 @@
 			mutating = false;
 		}
 	}
-	function completeRealInitialBaselineProcess(type: string) { void mutateRealInitialBaselineProcess(type, true); }
-	async function confirmRealInitialBaselineDischargeStopped() {
-		if (!event || !currentStage || event.eventType !== 'INITIAL_BASELINE' || mutating) return;
-		const process = event.processes.find((item) => item.type === 'CONTROLLED_DISCHARGE'
-			&& item.calibrationStageId === currentStage.calibrationStageId);
-		if (!process?.dischargeRuntime?.canConfirmDischargeStopped) return;
+	function completeRealInitialBaselineProcess(type: string) { void mutateCalibrationProcess(type, true); }
+	async function confirmDischargeStopped() {
+		if (!canOperate || !event || !currentStage || mutating || !currentDischarge?.dischargeRuntime?.canConfirmDischargeStopped) return;
 		const previous = event;
 		mutating = true; error = ''; notice = '';
 		try {
 			applyEvent(await confirmCalibrationDischargeStopped(event.calibrationEventId,
-				currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion), true);
+				currentStage.calibrationStageId, currentDischarge.calibrationProcessId, event.eventVersion), true);
 			notice = 'Discharge stop confirmed. The event is blocked for Redo or Abort.';
 		} catch (cause) { await recoverAfterMutationFailure(cause, previous); }
 		finally { mutating = false; }
@@ -1047,7 +1088,7 @@
 	{#if !baselinePreviewOpen}<header class="page-head">
 		<div>
 			<h2><ClipboardList size={25} />Calibration Event</h2>
-			<p>{workflowOpen ? 'Stage state, tasks, actions, and version always come from the backend.' : reportOpen ? 'Completed event report.' : 'Create, find, and review calibration events.'}</p>
+			<p>{workflowOpen ? 'Stage state, tasks, actions, and version always come from the backend.' : reportOpen ? 'Review the closed event.' : 'Create, find, and review calibration events.'}</p>
 		</div>
 		{#if workflowOpen}<button class="secondary" disabled={loading || mutating} onclick={returnToManagement}>Back to Event Management</button>{/if}
 	</header>{/if}
@@ -1055,10 +1096,10 @@
 	{#if error}<div class="banner error"><AlertTriangle size={18} /><span>{error}</span></div>{/if}
 	{#if notice}<div class="banner notice"><CheckCircle2 size={18} /><span>{notice}</span></div>{/if}
 
-	{#if workflowOpen && manualCompletionProcess}
+	{#if workflowOpen && canOperate && manualCompletionProcess}
 		<div class="section-head">
 			<button type="button" class="secondary" disabled={mutating} onclick={confirmProcessCompletion}>
-				Finish current process manually
+				Finish {manualCompletionProcess.type.replaceAll('_', ' ').toLowerCase()} manually
 			</button>
 		</div>
 	{/if}
@@ -1077,7 +1118,9 @@
 		{#if canSelectBaseline && event.referenceCurve && !event.referenceCurve.activeBaseline}
 			<button type="button" class="secondary" disabled={mutating} onclick={setActiveBaseline}>Use as capacity reference</button>
 		{/if}
-		<CalibrationEventReport {event} onBack={returnToManagement} />
+		{#key event.calibrationEventId}
+			<CalibrationEventReport {event} onBack={returnToManagement} />
+		{/key}
 	{:else if event?.status === 'DRAFT' && canOperate}
 		<article class="panel event-summary">
 			<div class="section-head"><div><span class="eyebrow">DRAFT #{event.calibrationEventId}</span><h3>{event.eventType.replaceAll('_', ' ')}</h3></div></div>
@@ -1140,6 +1183,37 @@
 				{#if viewedStage.properties?.recommendation || viewedStage.type === 'MONTHLY_INSPECTION'}
 					<div class="automatic-status"><strong>Automatic measurement status</strong><span>{String(viewedStage.properties?.recommendation ?? viewedStage.blockerCode ?? 'Waiting for measurement')}</span></div>
 				{/if}
+				{#each event.processes.filter((process) => process.calibrationStageId === viewedStage?.calibrationStageId) as process (process.calibrationProcessId)}
+					{@const prerequisites = manualProcessPrerequisites(process)}
+					{@const pendingConfirmation = prerequisites?.some((item) => !recordedEvidence(viewedStage).includes(item))}
+					<div class="evidence-row">
+						<div><strong>{process.type.replaceAll('_', ' ')}</strong><small>{process.state.replaceAll('_', ' ')}</small></div>
+						{#if process.type === 'CONTROLLED_DISCHARGE' && process.dischargeRuntime}
+							<span>{metric(process.dischargeRuntime.rawUsedAh)} Ah
+								{#if event.configuration.targetDodPercent != null} · Target {event.configuration.targetDodPercent}% DoD{/if}</span>
+						{:else if process.runtime?.recommendation}
+							<span>{process.runtime.recommendation.replaceAll('_', ' ')}</span>
+						{/if}
+						{#if canOperate && stageIsMutable && viewedStage.state === 'ACTIVE'}
+							{#if prerequisites !== null}
+								<button class="secondary" disabled={mutating || pendingConfirmation} onclick={() => mutateCalibrationProcess(process.type, false)}>Start process</button>
+								{#if pendingConfirmation}<span>Record the required confirmations to start.</span>{/if}
+							{:else if process.type === 'CONTROLLED_DISCHARGE' && process.state === 'ACTIVE' && process.runtime?.recommendation === 'READY_TO_COMPLETE' && process.dischargeRuntime?.safetyState === 'CLEAR'}
+								<button class="secondary" disabled={mutating} onclick={() => mutateCalibrationProcess(process.type, true)}>Save discharge result</button>
+							{/if}
+						{/if}
+					</div>
+					{#if process.dischargeRuntime?.safetyState === 'LATCHED'}
+						<div class="danger-confirm">
+							<ShieldAlert size={18} /><span>Discharge stop unverified. Disconnect the test load and wait for a fresh near-zero current reading.</span>
+							{#if canOperate && viewingCurrentStage}
+								<button class="secondary" disabled={mutating || !process.dischargeRuntime.canConfirmDischargeStopped} onclick={confirmDischargeStopped}>Confirm discharge stopped</button>
+							{/if}
+						</div>
+					{:else if process.dischargeRuntime?.safetyState === 'STOP_CONFIRMED'}
+						<div class="automatic-status"><strong>Discharge stop confirmed</strong><span>{process.dischargeRuntime.frozenUsedAh ?? '—'} Ah at stop</span></div>
+					{/if}
+				{/each}
 				{#if viewedStage.type === 'MONTHLY_INSPECTION'}
 					{@const monthly = monthlyInspectionAssessment(viewedStage.properties)}
 					<section class="monthly-live">
@@ -1165,14 +1239,19 @@
 				{/if}
 				<div class="evidence-list">
 					{#each evidenceTypes(viewedStage) as evidenceType}
+						{@const unit = evidenceUnits[evidenceType]}
 						<div class="evidence-row">
-							<div><strong>{evidenceType.replaceAll('_', ' ')}</strong><small>{recordedEvidence(viewedStage).includes(evidenceType) ? 'RECORDED' : 'NOT RECORDED'}</small></div>
+							<div>
+								<strong>{evidenceType === 'DISCHARGE_CUTOFF_REVIEWED' && event.eventType === 'SIX_MONTH_INSPECTION'
+									? 'Review target DoD sample' : evidenceType.replaceAll('_', ' ')}</strong>
+								<small>{recordedEvidence(viewedStage).includes(evidenceType) ? 'RECORDED' : 'NOT RECORDED'}</small>
+							</div>
 							{#if evidenceType.includes('INSPECTION')}
 								<select aria-label={`${evidenceType} status`} disabled={!stageIsMutable || mutating} value={evidenceStatuses[evidenceType] ?? 'PASS'} onchange={(e) => evidenceStatuses = { ...evidenceStatuses, [evidenceType]: e.currentTarget.value as 'PASS' | 'FAIL' }}><option value="PASS">Pass</option><option value="FAIL">Fail</option></select>
 							{:else}
-								<input aria-label={`${evidenceType} value`} disabled={!stageIsMutable || mutating} type={evidenceType === 'MIDPOINT_VOLTAGE' ? 'number' : 'text'} step="any" placeholder={evidenceType === 'MIDPOINT_VOLTAGE' ? 'Voltage (V)' : 'Optional note'} value={evidenceValues[evidenceType] ?? ''} oninput={(e) => evidenceValues = { ...evidenceValues, [evidenceType]: e.currentTarget.value }} />
+								<input aria-label={`${evidenceType} value`} disabled={!canOperate || !stageIsMutable || mutating} type={unit ? 'number' : 'text'} min={unit ? 0 : undefined} step="any" placeholder={unit ? `Reading (${unit})` : 'Optional record'} value={evidenceValues[evidenceType] ?? ''} oninput={(e) => evidenceValues = { ...evidenceValues, [evidenceType]: e.currentTarget.value }} />
 							{/if}
-							<button class="secondary" disabled={!stageIsMutable || mutating || recordedEvidence(viewedStage).includes(evidenceType) || (evidenceType === 'MIDPOINT_VOLTAGE' && !evidenceValues[evidenceType]?.trim())} onclick={() => recordEvidence(evidenceType)}>Save</button>
+							<button class="secondary" disabled={!canRecordEvidence(evidenceType)} onclick={() => recordEvidence(evidenceType)}>Save</button>
 						</div>
 					{/each}
 					{#each legacyEvidenceTypes(viewedStage) as evidenceType}

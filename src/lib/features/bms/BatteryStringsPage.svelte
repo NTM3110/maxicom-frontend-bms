@@ -40,6 +40,8 @@
 	let portPickerOpen = $state(false);
 	let bridgeOptions = $state<Array<{id:string;alias:string;detail:string;available:boolean;reason:string}>>([]);
 	let saving = $state(false);
+	let reloading = $state(false);
+	let canReloadForm = $state(false);
 	let loadError = $state('');
 	let detailsOpen=$state(false),detailLoading=$state(false),detailError=$state(''),detail=$state<BmsStringTelemetry|null>(null),readiness=$state<StringReadinessTrace|null>(null),detailTab=$state<'voltage'|'temperature'|'soc'>('voltage');
 	let rangeStart=$state(''),rangeEnd=$state('');
@@ -74,6 +76,7 @@
 		form = { ...blankString(), stringIndex: firstAvailable };
 		formError = '';
 		portPickerOpen = false;
+		canReloadForm = false;
 		formOpen = true;
 	}
 
@@ -86,12 +89,33 @@
 		form = editable;
 		formError = '';
 		portPickerOpen = false;
+		canReloadForm = false;
 		formOpen = true;
 	}
 
 	function closeForm() { formOpen = false; portPickerOpen = false; }
 
+	async function reloadForm() {
+		if (editingId === null || saving || reloading) return;
+		reloading = true;
+		try {
+			strings = (await listBmsStrings()).map(fromApi);
+			const current = strings.find((item) => item.id === editingId);
+			if (!current) {
+				closeForm();
+				loadError = 'The battery string is no longer available.';
+				return;
+			}
+			openEdit(current);
+		} catch (error) {
+			formError = message(error);
+		} finally {
+			reloading = false;
+		}
+	}
+
 	async function save() {
+		if (saving || reloading) return;
 		if (editingId === null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex))) { formError = 'Select an available String ID from 1 through 10.'; return; }
 		if (editingId === null && strings.some((item) => item.stringIndex === Number(form.stringIndex))) { formError = `String ID ${form.stringIndex} already exists.`; return; }
 		if (!Number.isInteger(Number(form.cellQty)) || form.cellQty < 1 || form.cellQty > 110) { formError = 'Cell quantity must be a whole number from 1 to 110.'; return; }
@@ -101,19 +125,29 @@
         }
 		saving=true;
 		try {
-			if (hasBmsSession()) {
-				if (editingId === null) await createBmsString(toCreateApi(form));
-				else { const current=strings.find((item)=>item.id===editingId); if(!current) throw new Error('Battery string is no longer available.'); await updateBmsString(current.stringIndex,toUpdateApi(form),editedConfigVersion); }
-				await load();
-			} else if (editingId === null) strings=[...strings,{...form,name:`str${form.stringIndex}`,id:`str${form.stringIndex}`}];
-			else strings=strings.map((item)=>item.id===editingId?{...form,id:item.id,stringIndex:item.stringIndex}:item);
+			if (editingId === null) {
+				await createBmsString(toCreateApi(form));
+			} else {
+				await updateBmsString(form.stringIndex, toUpdateApi(form), editedConfigVersion);
+			}
+			await load();
 			closeForm();
-		} catch(error){ formError=message(error); } finally { saving=false; }
+		} catch (error) {
+			formError = message(error);
+			canReloadForm = editingId !== null;
+		} finally {
+			saving = false;
+		}
 	}
 
 	async function remove(item: BatteryString) {
 		if (!confirm(`Delete ${item.id}?`)) return;
-		try { if(hasBmsSession()) await deleteBmsString(item.stringIndex); strings=strings.filter((entry)=>entry.id!==item.id); } catch(error){ loadError=message(error); }
+		try {
+			await deleteBmsString(item.stringIndex);
+			strings = strings.filter((entry) => entry.id !== item.id);
+		} catch (error) {
+			loadError = message(error);
+		}
 	}
 </script>
 
@@ -146,15 +180,16 @@
 </section>
 
 {#if formOpen}
-	<div class="backdrop" role="presentation" onclick={closeForm}>
+	<div class="backdrop" role="presentation" onclick={() => { if (!saving && !reloading) closeForm(); }}>
 		<dialog open class="dialog" aria-labelledby="string-dialog-title" onclick={(event) => event.stopPropagation()}>
-			<header><div><h2 id="string-dialog-title">{editingId === null ? 'Add battery string' : 'Edit battery string'}</h2><p>Configure the string and its measurement settings.</p></div><button type="button" onclick={closeForm} aria-label="Close"><X size={21} /></button></header>
+			<header><div><h2 id="string-dialog-title">{editingId === null ? 'Add battery string' : 'Edit battery string'}</h2><p>Configure the string and its measurement settings.</p></div><button type="button" onclick={closeForm} disabled={saving || reloading} aria-label="Close"><X size={21} /></button></header>
 			<form onsubmit={(event) => { event.preventDefault(); save(); }}>
 				<div class="form-body">
 					<section><h3>String details</h3><div class="form-grid"><label>String ID<select aria-label="String ID" bind:value={form.stringIndex} disabled={editingId !== null}><option value={0} disabled>Select a String ID (1–10)</option>{#if editingId !== null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex))}<option value={form.stringIndex}>{form.stringIndex}</option>{/if}{#each STRING_ID_OPTIONS as candidate}<option value={candidate} disabled={editingId === null && strings.some((item) => item.stringIndex === candidate)}>{candidate}</option>{/each}</select><small class="field-hint">IDs already in use are disabled. A deleted ID becomes available again.</small></label><label>R_NEW (µΩ)<input type="number" min="0" bind:value={form.rNew} /></label><label>Cell quantity (1–110)<input type="number" min="1" max="110" step="1" bind:value={form.cellQty} /><small class="field-hint">{dcLevel(form.cellQty)} · 1–55 cells = 110 V, 56–110 cells = 220 V</small></label><label>Cell brand<input bind:value={form.cellBrand} placeholder="e.g. Narada" /></label><label>Cell model<input bind:value={form.cellModel} placeholder="e.g. GFM-1000" /></label><label>Rated capacity (Ah)<input type="number" min="0" bind:value={form.ratedCapacity} /></label><label>Cutoff voltage (V)<input type="number" min="0" step="0.01" bind:value={form.cutoffVoltage} /></label><fieldset class="voltage-editor"><legend>Float · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.floatVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.floatVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.floatVoltage), Number(form.floatVoltageToleranceV))}</output></fieldset><fieldset class="voltage-editor"><legend>Boost · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.boostVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.boostVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.boostVoltage), Number(form.boostVoltageToleranceV))}</output></fieldset><label>Discharge current direction<select bind:value={form.dischargeCurrentDirection}><option value="POSITIVE">Positive current = discharge</option><option value="NEGATIVE">Negative current = discharge</option></select><small class="field-hint">Sets calculator and monitoring direction. Displayed current keeps its measured sign. Calibration events use their own direction.</small></label><label>SoC restart checkpoint<select bind:value={form.socCheckpointPolicy}><option value="DISABLED">Disabled</option><option value="PERSIST_DATABASE">Persist in PostgreSQL</option></select><small class="field-hint">Writes asynchronously; invalid or stale checkpoints are ignored.</small></label><label class="port-field">Modbus bridge<div class="port-select"><button type="button" class:open={portPickerOpen} aria-haspopup="listbox" aria-expanded={portPickerOpen} onclick={() => portPickerOpen = !portPickerOpen}><span>{portLabel(form.serialPort).replace('Not assigned','Select a bridge')}</span><ChevronDown size={17} /></button>{#if portPickerOpen}<div class="port-options" role="listbox" aria-label="Modbus bridge">{#each bridgeOptions as bridge}<button type="button" class:selected={form.serialPort === bridge.id} disabled={!bridge.available && form.serialPort !== bridge.id} title={bridge.reason} role="option" aria-selected={form.serialPort === bridge.id} onclick={() => { if(!bridge.available && form.serialPort !== bridge.id)return; form.serialPort = bridge.id; portPickerOpen = false; }}>{bridge.alias} · {bridge.detail}{bridge.reason?` · ${bridge.reason}`:''}</button>{/each}{#if !bridgeOptions.length}<span class="no-options">No configured Modbus bridges</span>{/if}</div>{/if}</div></label></div></section>
-					{#if formError}<p class="form-error">{formError}</p>{/if}
+					{#if formError}<p class="form-error" role="alert">{formError}</p>{/if}
+					{#if canReloadForm}<button class="secondary-button" type="button" onclick={reloadForm} disabled={saving || reloading}>{reloading ? 'Reloading…' : 'Reload saved configuration'}</button>{/if}
 				</div>
-				<footer><button class="secondary-button" type="button" onclick={closeForm}>Cancel</button><button class="primary-button" type="submit" disabled={saving || (editingId === null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex)))}>{saving ? 'Saving…' : 'Save string'}</button></footer>
+				<footer><button class="secondary-button" type="button" onclick={closeForm} disabled={saving || reloading}>Cancel</button><button class="primary-button" type="submit" disabled={saving || reloading || (editingId === null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex)))}>{saving ? 'Saving…' : 'Save string'}</button></footer>
 			</form>
 		</dialog>
 	</div>

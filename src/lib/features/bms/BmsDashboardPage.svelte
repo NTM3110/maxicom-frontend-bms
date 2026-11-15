@@ -13,11 +13,11 @@
 	let items=$state<BmsDashboardItem[]>([]),loading=$state(false),error=$state('');
 	let alarmsByString=$state<Record<string,BmsAlarmOccurrence[]|null>>({});
 	let alarmError=$state('');
+	let selectionError = $state('');
 	let expandedStringId=$state<string|null>(null);
 	let historyStringKey=$state<string|null>(null);
 	let expandedString=$derived(items.find(item=>item.config.id===expandedStringId)??null);
 	let visibleItems=$derived(expandedString?[expandedString]:items);
-	$effect(()=>{if(expandedStringId!==null&&!expandedString)expandedStringId=null});
 	let activeCalibrations=$state<CalibrationEventDetail[]>([]);
 	let calibrateOpen=$state(false),creatingCalibration=$state(false),calibrationCreateError=$state(''),calibrationStringIndex=$state(0);
 	let calibrationType=$state<Extract<CalibrationEventType,'INITIAL_BASELINE'|'MONTHLY_INSPECTION'>>('INITIAL_BASELINE');
@@ -63,6 +63,12 @@
 			alarmError = alarmResults.some(result => result.status === 'rejected')
 				? 'Alarm occurrences could not be loaded for some strings. Their alarm status is unavailable.'
 				: '';
+			const selectedStringKey = historyStringKey ?? expandedStringId;
+			if (selectedStringKey && !data.some((item) => item.config.id === selectedStringKey)) {
+				expandedStringId = null;
+				historyStringKey = null;
+				selectionError = `Battery string ${selectedStringKey} is no longer available. Select another string.`;
+			}
 			items = data;
 
 			const listedStringKeys = new Map<number, Set<string>>();
@@ -169,13 +175,17 @@
 		{#if canOperate}<button class="calibrate" type="button" disabled={!items.length} onclick={openCalibrate}><Activity size={17}/>Calibrate</button>{/if}
 		<button class:loading class="refresh" aria-label="Refresh dashboard" disabled={loading} onclick={()=>load()}><RefreshCw size={18}/></button>
 	</div>
+	{#if selectionError}<div class="request-error" role="alert">{selectionError}</div>{/if}
 	{#if error}<div class="request-error">{error}</div>{/if}
 	{#if alarmError}<div class="request-error" role="alert">{alarmError}</div>{/if}
 
 	{#if loading&&!items.length}
 		<div class="loading-card"><i></i><strong>Loading live string data…</strong></div>
 	{:else if items.length}
-		<div class="string-grid" class:expanded={expandedString!==null}>{#each visibleItems as item (item.config.id)}{@const calibration=calibrationFor(item)}<BmsLiveStringPanel {item} {calibration} expanded={expandedString!==null} onToggleExpanded={()=>expandedStringId=expandedStringId===item.config.id?null:item.config.id} alarmOccurrences={alarmsByString[item.config.id]??null} onOpenCalibration={()=>onOpenCalibration(item.config.stringIndex,calibration?.calibrationEventId??0)} onOpenAlerts={()=>onOpenAlerts(item.config.id)} onOpenHistory={()=>historyStringKey=item.config.id}/>{/each}</div>
+		<div class="string-grid" class:expanded={expandedString!==null}>{#each visibleItems as item (item.config.id)}{@const calibration=calibrationFor(item)}<BmsLiveStringPanel {item} {calibration} expanded={expandedString!==null} onToggleExpanded={() => {
+				selectionError = '';
+				expandedStringId = expandedStringId === item.config.id ? null : item.config.id;
+			}} alarmOccurrences={alarmsByString[item.config.id]??null} onOpenCalibration={()=>onOpenCalibration(item.config.stringIndex,calibration?.calibrationEventId??0)} onOpenAlerts={()=>onOpenAlerts(item.config.id)} onOpenHistory={()=>historyStringKey=item.config.id}/>{/each}</div>
 	{:else if error}
 		<div class="empty-card"><strong>String data is unavailable</strong><span>Retry when the connection is available.</span></div>
 	{:else}
