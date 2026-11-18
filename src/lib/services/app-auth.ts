@@ -10,6 +10,7 @@ export type AppUser = {
 	username: string;
 	role: 'Administrator' | 'Operator' | 'Viewer' | 'Maintenance' | 'User';
 	roles?: string[];
+	passwordChangeRequired?: boolean;
 	signedInAt: number;
 };
 
@@ -54,7 +55,8 @@ export function saveBmsAppUser(principal: BmsPrincipal, signedInAt = Date.now())
 	const roles = [...principal.roles];
 	const role = roles.includes('PLATFORM_ADMIN') ? 'Administrator' : roles.includes('BMS_OPERATOR') ? 'Operator'
 		: roles.includes('BMS_VIEWER') ? 'Viewer' : roles.includes('MAINTENANCE') ? 'Maintenance' : 'User';
-	const user = { username: principal.username, role, roles, signedInAt } satisfies AppUser;
+	const user: AppUser = { username: principal.username, role, roles, signedInAt };
+	if (principal.passwordChangeRequired) user.passwordChangeRequired = true;
 	if (browser) sessionStorage.setItem(APP_SESSION_KEY, JSON.stringify(user));
 	return user;
 }
@@ -67,7 +69,9 @@ export function currentAppUser(): AppUser | null {
 		const user = JSON.parse(value) as Partial<AppUser>;
 		if (typeof user.username !== 'string' || typeof user.signedInAt !== 'number') throw new Error();
 		if (Array.isArray(user.roles) && user.roles.every(role => typeof role === 'string')) {
-			return saveBmsAppUser({ username: user.username, roles: user.roles }, user.signedInAt);
+			return saveBmsAppUser({
+				username: user.username, roles: user.roles, passwordChangeRequired: user.passwordChangeRequired
+			}, user.signedInAt);
 		}
 		return { username: user.username, role: 'Administrator', signedInAt: user.signedInAt };
 	} catch {

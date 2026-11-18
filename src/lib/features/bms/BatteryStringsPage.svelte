@@ -3,7 +3,7 @@
 	import { voltageRangeError, voltageRangeText } from '$lib/services/voltage-range';
 	import { onMount } from 'svelte';
 	import { downloadMeasurementHistory, historyRange } from '$lib/services/bms-monitoring-history';
-	import { createBmsString, deleteBmsString, getBmsModbusServer, getBmsStringReadiness, getBmsStringTelemetry, hasBmsSession, listBmsSerialPorts, listBmsStrings, listBmsTcpBridges, updateBmsString, type BmsStringTelemetry, type StringCreateFormData, type StringReadinessTrace, type StringUpdateFormData } from '$lib/services/bms-api';
+	import { createBmsString, deleteBmsString, getBmsModbusServer, getBmsStringReadiness, getBmsStringTelemetry, hasBmsSession, listBmsSerialPorts, listBmsStrings, listBmsTcpBridges, updateBmsString, type BmsStringTelemetry, type NominalCellVoltageV, type RatedStringVoltageV, type StringCreateFormData, type StringReadinessTrace, type StringUpdateFormData } from '$lib/services/bms-api';
 
 	type BatteryString = {
 		id: string;
@@ -14,6 +14,8 @@
 		cellBrand: string;
 		cellModel: string;
 		ratedCapacity: number;
+		nominalCellVoltageV: NominalCellVoltageV | '';
+		ratedVoltageV: RatedStringVoltageV | '';
 		cutoffVoltage: number;
 		floatVoltage: number;
 		boostVoltage: number;
@@ -26,9 +28,15 @@
 	};
 
 	type BatteryStringForm = Omit<BatteryString, 'id'>;
+	type ConfiguredStringForm = BatteryStringForm & {
+		nominalCellVoltageV: NominalCellVoltageV;
+		ratedVoltageV: RatedStringVoltageV;
+	};
 	const STRING_ID_OPTIONS = Array.from({ length: 10 }, (_, index) => index + 1);
+	const chargeCurrentFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 6 });
 	const blankString = (): BatteryStringForm => ({
 		stringIndex: 0, name: '', cellQty: 0, cellBrand: '', cellModel: '', ratedCapacity: 0, cutoffVoltage: 0, floatVoltage: 2.3, boostVoltage: 2.45, floatVoltageToleranceV: 0.1, boostVoltageToleranceV: 0.1, serialPort: '',
+		nominalCellVoltageV: '', ratedVoltageV: '',
 		rNew: 1450, socCheckpointPolicy: 'DISABLED', dischargeCurrentDirection: 'POSITIVE'
 	});
 
@@ -49,21 +57,24 @@
 	onMount(() => { if (hasBmsSession()) void load(); });
 
 	function fromApi(item: import('$lib/services/bms-api').BatteryString): BatteryString {
-		return { id:item.id, configVersionId:item.configVersionId, stringIndex:item.stringIndex, name:item.stringName, cellQty:item.cellQty, cellBrand:item.cellBrand, cellModel:item.cellModel, ratedCapacity:item.ratedCapacity, cutoffVoltage:item.cutoffVoltage, floatVoltage:item.floatVoltage, boostVoltage:item.boostVoltage, floatVoltageToleranceV:item.floatVoltageToleranceV, boostVoltageToleranceV:item.boostVoltageToleranceV, serialPort:item.serialPortId, rNew:item.rNew, dischargeCurrentDirection:item.dischargeCurrentDirection, socCheckpointPolicy:item.socCheckpointPolicy };
+		return { id:item.id, configVersionId:item.configVersionId, stringIndex:item.stringIndex, name:item.stringName, cellQty:item.cellQty, cellBrand:item.cellBrand, cellModel:item.cellModel, ratedCapacity:item.ratedCapacity,
+			nominalCellVoltageV:item.nominalCellVoltageV??'', ratedVoltageV:item.ratedVoltageV??'',
+			cutoffVoltage:item.cutoffVoltage, floatVoltage:item.floatVoltage, boostVoltage:item.boostVoltage, floatVoltageToleranceV:item.floatVoltageToleranceV, boostVoltageToleranceV:item.boostVoltageToleranceV, serialPort:item.serialPortId, rNew:item.rNew, dischargeCurrentDirection:item.dischargeCurrentDirection, socCheckpointPolicy:item.socCheckpointPolicy };
 	}
-	function fields(value: BatteryStringForm) {
-		return { cellQty:Number(value.cellQty), cellBrand:value.cellBrand.trim(), cellModel:value.cellModel.trim(), ratedCapacity:Number(value.ratedCapacity), cutoffVoltage:Number(value.cutoffVoltage), floatVoltage:Number(value.floatVoltage), boostVoltage:Number(value.boostVoltage), floatVoltageToleranceV:Number(value.floatVoltageToleranceV), boostVoltageToleranceV:Number(value.boostVoltageToleranceV), serialPortId:value.serialPort, rNew:Number(value.rNew), dischargeCurrentDirection:value.dischargeCurrentDirection, socCheckpointPolicy:value.socCheckpointPolicy };
+	function fields(value: ConfiguredStringForm) {
+		return { cellQty:Number(value.cellQty), cellBrand:value.cellBrand.trim(), cellModel:value.cellModel.trim(), ratedCapacity:Number(value.ratedCapacity),
+			nominalCellVoltageV:value.nominalCellVoltageV, ratedVoltageV:value.ratedVoltageV,
+			cutoffVoltage:Number(value.cutoffVoltage), floatVoltage:Number(value.floatVoltage), boostVoltage:Number(value.boostVoltage), floatVoltageToleranceV:Number(value.floatVoltageToleranceV), boostVoltageToleranceV:Number(value.boostVoltageToleranceV), serialPortId:value.serialPort, rNew:Number(value.rNew), dischargeCurrentDirection:value.dischargeCurrentDirection, socCheckpointPolicy:value.socCheckpointPolicy };
 	}
-	function toCreateApi(value: BatteryStringForm): StringCreateFormData {
+	function toCreateApi(value: ConfiguredStringForm): StringCreateFormData {
 		return { stringIndex:Number(value.stringIndex), ...fields(value) };
 	}
-	function toUpdateApi(value: BatteryStringForm): StringUpdateFormData {
+	function toUpdateApi(value: ConfiguredStringForm): StringUpdateFormData {
 		return { stringName:value.name, ...fields(value) };
 	}
 	async function load() { try { const [items, ports, tcp, server] = await Promise.all([listBmsStrings(), listBmsSerialPorts(), listBmsTcpBridges(), getBmsModbusServer()]); strings=items.map(fromApi); const availability=new Map(server.ports.map((port)=>[port.id,port])); bridgeOptions=[...ports.map((port)=>{const state=availability.get(port.id as 'modbus0'|'modbus1'|'modbus2');const available=state?.owner!=='MODBUS_SERVER';return{id:port.id,alias:port.alias,detail:port.port,available,reason:available?'':`${state?.displayName??port.id} is reserved by the BMS Modbus Server`}}),...tcp.map((bridge)=>({id:bridge.id,alias:bridge.alias,detail:`${bridge.ip}:${bridge.port}`,available:true,reason:''}))]; loadError=''; } catch (error) { loadError=message(error); } }
 	function message(error:unknown){ return error instanceof Error ? error.message : 'The BMS request failed.'; }
 	function portLabel(id:string){ return bridgeOptions.find((bridge)=>bridge.id===id)?.alias || id || 'Not assigned'; }
-	function dcLevel(cellQty:number){return cellQty<1?'Not determined':cellQty<=55?'110 V DC':'220 V DC'}
 	function localDate(value:Date){return new Date(value.getTime()+7*60*60000).toISOString().slice(0,16)}
 	async function openDetails(item:BatteryString){detailsOpen=true;detail=null;readiness=null;detailError='';detailLoading=true;const end=new Date(),start=new Date(end.getTime()-86400000);rangeStart=localDate(start);rangeEnd=localDate(end);try{if(!hasBmsSession())throw new Error('Authenticate with the BMS platform to read live string telemetry.');[detail,readiness]=await Promise.all([getBmsStringTelemetry(item.stringIndex),getBmsStringReadiness(item.stringIndex)])}catch(error){detailError=message(error)}finally{detailLoading=false}}
 	function closeDetails(){detailsOpen=false;detail=null;readiness=null}
@@ -119,16 +130,21 @@
 		if (editingId === null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex))) { formError = 'Select an available String ID from 1 through 10.'; return; }
 		if (editingId === null && strings.some((item) => item.stringIndex === Number(form.stringIndex))) { formError = `String ID ${form.stringIndex} already exists.`; return; }
 		if (!Number.isInteger(Number(form.cellQty)) || form.cellQty < 1 || form.cellQty > 110) { formError = 'Cell quantity must be a whole number from 1 to 110.'; return; }
+		const { nominalCellVoltageV, ratedVoltageV } = form;
+		if (nominalCellVoltageV !== 1.2 && nominalCellVoltageV !== 2) { formError = 'Select the nominal voltage per cell.'; return; }
+		if (ratedVoltageV !== 110 && ratedVoltageV !== 220) { formError = 'Select the rated string voltage.'; return; }
+		if (!Number.isFinite(Number(form.ratedCapacity)) || !(form.ratedCapacity > 0)) { formError = 'Rated capacity must be greater than zero.'; return; }
 		for (const [label, center, tolerance] of [['Float', form.floatVoltage, form.floatVoltageToleranceV], ['Boost', form.boostVoltage, form.boostVoltageToleranceV]] as const) {
             const error = voltageRangeError(Number(center), Number(tolerance));
             if (error) { formError = `${label}: ${error}`; return; }
         }
+		const configuredForm = { ...form, nominalCellVoltageV, ratedVoltageV };
 		saving=true;
 		try {
 			if (editingId === null) {
-				await createBmsString(toCreateApi(form));
+				await createBmsString(toCreateApi(configuredForm));
 			} else {
-				await updateBmsString(form.stringIndex, toUpdateApi(form), editedConfigVersion);
+				await updateBmsString(configuredForm.stringIndex, toUpdateApi(configuredForm), editedConfigVersion);
 			}
 			await load();
 			closeForm();
@@ -170,7 +186,7 @@
 						<tr class="empty-row"><td class="empty" colspan="7"><BatteryCharging size={28} /><strong>No battery strings configured</strong><span>Add the first string to start monitoring the battery system.</span><button type="button" onclick={openAdd}>Add string</button></td></tr>
 					{:else}
 						{#each strings as item, index (item.id)}
-							<tr><td class="index-column"><span class="index-badge">{index + 1}</span></td><td class="name"><strong>{item.id}</strong><span>{dcLevel(item.cellQty)}</span></td><td><strong>{item.cellQty}</strong><span class="unit">cells</span></td><td><strong>{item.cellBrand || '—'}</strong><span class="unit">{item.cellModel || 'No model set'}</span></td><td><strong>{item.ratedCapacity || '—'}</strong><span class="unit">Ah</span></td><td><span class:unassigned={!item.serialPort} class="connection"><i></i>{portLabel(item.serialPort)}</span></td><td class="actions"><button type="button" title="View live data" aria-label={`View ${item.id}`} onclick={() => openDetails(item)}><Eye size={17}/></button><button type="button" title="Edit string" aria-label={`Edit ${item.id}`} onclick={() => openEdit(item)}><Pencil size={17} /></button><button class="delete" type="button" title="Delete string" aria-label={`Delete ${item.id}`} onclick={() => remove(item)}><Trash2 size={17} /></button></td></tr>
+							<tr><td class="index-column"><span class="index-badge">{index + 1}</span></td><td class="name"><strong>{item.id}</strong><span>{item.ratedVoltageV ? `${item.ratedVoltageV} V DC` : 'Rated voltage not set'}</span></td><td><strong>{item.cellQty}</strong><span class="unit">cells</span></td><td><strong>{item.cellBrand || '—'}</strong><span class="unit">{item.cellModel || 'No model set'}</span></td><td><strong>{item.ratedCapacity || '—'}</strong><span class="unit">Ah</span></td><td><span class:unassigned={!item.serialPort} class="connection"><i></i>{portLabel(item.serialPort)}</span></td><td class="actions"><button type="button" title="View live data" aria-label={`View ${item.id}`} onclick={() => openDetails(item)}><Eye size={17}/></button><button type="button" title="Edit string" aria-label={`Edit ${item.id}`} onclick={() => openEdit(item)}><Pencil size={17} /></button><button class="delete" type="button" title="Delete string" aria-label={`Delete ${item.id}`} onclick={() => remove(item)}><Trash2 size={17} /></button></td></tr>
 						{/each}
 					{/if}
 				</tbody>
@@ -185,7 +201,22 @@
 			<header><div><h2 id="string-dialog-title">{editingId === null ? 'Add battery string' : 'Edit battery string'}</h2><p>Configure the string and its measurement settings.</p></div><button type="button" onclick={closeForm} disabled={saving || reloading} aria-label="Close"><X size={21} /></button></header>
 			<form onsubmit={(event) => { event.preventDefault(); save(); }}>
 				<div class="form-body">
-					<section><h3>String details</h3><div class="form-grid"><label>String ID<select aria-label="String ID" bind:value={form.stringIndex} disabled={editingId !== null}><option value={0} disabled>Select a String ID (1–10)</option>{#if editingId !== null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex))}<option value={form.stringIndex}>{form.stringIndex}</option>{/if}{#each STRING_ID_OPTIONS as candidate}<option value={candidate} disabled={editingId === null && strings.some((item) => item.stringIndex === candidate)}>{candidate}</option>{/each}</select><small class="field-hint">IDs already in use are disabled. A deleted ID becomes available again.</small></label><label>R_NEW (µΩ)<input type="number" min="0" bind:value={form.rNew} /></label><label>Cell quantity (1–110)<input type="number" min="1" max="110" step="1" bind:value={form.cellQty} /><small class="field-hint">{dcLevel(form.cellQty)} · 1–55 cells = 110 V, 56–110 cells = 220 V</small></label><label>Cell brand<input bind:value={form.cellBrand} placeholder="e.g. Narada" /></label><label>Cell model<input bind:value={form.cellModel} placeholder="e.g. GFM-1000" /></label><label>Rated capacity (Ah)<input type="number" min="0" bind:value={form.ratedCapacity} /></label><label>Cutoff voltage (V)<input type="number" min="0" step="0.01" bind:value={form.cutoffVoltage} /></label><fieldset class="voltage-editor"><legend>Float · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.floatVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.floatVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.floatVoltage), Number(form.floatVoltageToleranceV))}</output></fieldset><fieldset class="voltage-editor"><legend>Boost · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.boostVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.boostVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.boostVoltage), Number(form.boostVoltageToleranceV))}</output></fieldset><label>Discharge current direction<select bind:value={form.dischargeCurrentDirection}><option value="POSITIVE">Positive current = discharge</option><option value="NEGATIVE">Negative current = discharge</option></select><small class="field-hint">Sets calculator and monitoring direction. Displayed current keeps its measured sign. Calibration events use their own direction.</small></label><label>SoC restart checkpoint<select bind:value={form.socCheckpointPolicy}><option value="DISABLED">Disabled</option><option value="PERSIST_DATABASE">Persist in PostgreSQL</option></select><small class="field-hint">Writes asynchronously; invalid or stale checkpoints are ignored.</small></label><label class="port-field">Modbus bridge<div class="port-select"><button type="button" class:open={portPickerOpen} aria-haspopup="listbox" aria-expanded={portPickerOpen} onclick={() => portPickerOpen = !portPickerOpen}><span>{portLabel(form.serialPort).replace('Not assigned','Select a bridge')}</span><ChevronDown size={17} /></button>{#if portPickerOpen}<div class="port-options" role="listbox" aria-label="Modbus bridge">{#each bridgeOptions as bridge}<button type="button" class:selected={form.serialPort === bridge.id} disabled={!bridge.available && form.serialPort !== bridge.id} title={bridge.reason} role="option" aria-selected={form.serialPort === bridge.id} onclick={() => { if(!bridge.available && form.serialPort !== bridge.id)return; form.serialPort = bridge.id; portPickerOpen = false; }}>{bridge.alias} · {bridge.detail}{bridge.reason?` · ${bridge.reason}`:''}</button>{/each}{#if !bridgeOptions.length}<span class="no-options">No configured Modbus bridges</span>{/if}</div>{/if}</div></label></div></section>
+					<section><h3>String details</h3><div class="form-grid"><label>String ID<select aria-label="String ID" bind:value={form.stringIndex} disabled={editingId !== null}><option value={0} disabled>Select a String ID (1–10)</option>{#if editingId !== null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex))}<option value={form.stringIndex}>{form.stringIndex}</option>{/if}{#each STRING_ID_OPTIONS as candidate}<option value={candidate} disabled={editingId === null && strings.some((item) => item.stringIndex === candidate)}>{candidate}</option>{/each}</select><small class="field-hint">IDs already in use are disabled. A deleted ID becomes available again.</small></label><label>R_NEW (µΩ)<input type="number" min="0" bind:value={form.rNew} /></label><label>Cell quantity (1–110)<input type="number" min="1" max="110" step="1" bind:value={form.cellQty} /></label>
+						<label>Nominal cell voltage (V)<select bind:value={form.nominalCellVoltageV} required>
+							<option value="" disabled>Select cell voltage</option>
+							<option value={1.2}>1.2 V</option>
+							<option value={2}>2 V</option>
+						</select></label>
+						<label>Rated string voltage (V)<select bind:value={form.ratedVoltageV} required>
+							<option value="" disabled>Select string voltage</option>
+							<option value={110}>110 V</option>
+							<option value={220}>220 V</option>
+						</select></label>
+						<label>Cell brand<input bind:value={form.cellBrand} placeholder="e.g. Narada" /></label><label>Cell model<input bind:value={form.cellModel} placeholder="e.g. GFM-1000" /></label><label>Rated capacity (Ah)<input type="number" min="0" bind:value={form.ratedCapacity} />
+							{#if form.ratedCapacity > 0}
+								<small class="field-hint">Charge current limit (0.1C): {chargeCurrentFormat.format(form.ratedCapacity / 10)} A</small>
+							{/if}
+						</label><label>Cutoff voltage (V)<input type="number" min="0" step="0.01" bind:value={form.cutoffVoltage} /></label><fieldset class="voltage-editor"><legend>Float · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.floatVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.floatVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.floatVoltage), Number(form.floatVoltageToleranceV))}</output></fieldset><fieldset class="voltage-editor"><legend>Boost · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.boostVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.boostVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.boostVoltage), Number(form.boostVoltageToleranceV))}</output></fieldset><label>Discharge current direction<select bind:value={form.dischargeCurrentDirection}><option value="POSITIVE">Positive current = discharge</option><option value="NEGATIVE">Negative current = discharge</option></select><small class="field-hint">Sets calculator and monitoring direction. Displayed current keeps its measured sign. Calibration events use their own direction.</small></label><label>SoC restart checkpoint<select bind:value={form.socCheckpointPolicy}><option value="DISABLED">Disabled</option><option value="PERSIST_DATABASE">Persist in PostgreSQL</option></select><small class="field-hint">Writes asynchronously; invalid or stale checkpoints are ignored.</small></label><label class="port-field">Modbus bridge<div class="port-select"><button type="button" class:open={portPickerOpen} aria-haspopup="listbox" aria-expanded={portPickerOpen} onclick={() => portPickerOpen = !portPickerOpen}><span>{portLabel(form.serialPort).replace('Not assigned','Select a bridge')}</span><ChevronDown size={17} /></button>{#if portPickerOpen}<div class="port-options" role="listbox" aria-label="Modbus bridge">{#each bridgeOptions as bridge}<button type="button" class:selected={form.serialPort === bridge.id} disabled={!bridge.available && form.serialPort !== bridge.id} title={bridge.reason} role="option" aria-selected={form.serialPort === bridge.id} onclick={() => { if(!bridge.available && form.serialPort !== bridge.id)return; form.serialPort = bridge.id; portPickerOpen = false; }}>{bridge.alias} · {bridge.detail}{bridge.reason?` · ${bridge.reason}`:''}</button>{/each}{#if !bridgeOptions.length}<span class="no-options">No configured Modbus bridges</span>{/if}</div>{/if}</div></label></div></section>
 					{#if formError}<p class="form-error" role="alert">{formError}</p>{/if}
 					{#if canReloadForm}<button class="secondary-button" type="button" onclick={reloadForm} disabled={saving || reloading}>{reloading ? 'Reloading…' : 'Reload saved configuration'}</button>{/if}
 				</div>

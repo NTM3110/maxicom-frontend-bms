@@ -75,7 +75,7 @@ export async function saveAlarmPolicy(input: { stringKey: string; expectedVersio
 
 export const MEASUREMENT_REASONS = [
     'PERIODIC_30M', 'CURRENT_5M', 'CURRENT_ABOVE_0_1C', 'CURRENT_RESUMED',
-    'VOLTAGE_OUTSIDE_FLOAT_BAND', 'DISCHARGING_30M', 'DISCHARGE_10AH', 'DISCHARGE_TEST_RESULT'
+    'VOLTAGE_OUTSIDE_FLOAT_BAND', 'FLOAT_VOLTAGE_ALARM', 'DISCHARGING_30M', 'DISCHARGE_10AH', 'DISCHARGE_TEST_RESULT'
 ] as const;
 
 // Calibration evidence preserves its original validity classification; VALID

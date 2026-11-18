@@ -254,7 +254,7 @@
                                     {#if alarm.triggerReferenceKind || alarm.triggerReferenceValue != null}
                                         <div>
                                             <dt>Reference at raise</dt>
-                                            <dd>{number(alarm.triggerReferenceValue ?? null)}{#if alarm.triggerReferenceValue != null && alarm.unit} {alarm.unit}{/if}{#if alarm.triggerReferenceKind} · {label(alarm.triggerReferenceKind)}{/if}</dd>
+                                            <dd>{number(alarm.triggerReferenceValue ?? null)}{#if alarm.triggerReferenceValue != null && alarm.unit} {alarm.unit}{/if}{#if alarm.triggerReferenceKind} · {label(alarm.triggerReferenceKind)}{/if}{#if alarm.triggerReferenceEventId != null} · Event #{alarm.triggerReferenceEventId}{/if}{#if alarm.triggerReferenceSampleId != null} · Sample #{alarm.triggerReferenceSampleId}{/if}</dd>
                                         </div>
                                     {/if}
                                     <div><dt>Lifecycle</dt><dd>{alarm.clearedAt ? `Auto-cleared · ${date(alarm.clearedAt)}` : alarm.conditionActive ? 'Condition active' : 'Clearing'}</dd></div>

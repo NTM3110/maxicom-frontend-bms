@@ -59,22 +59,42 @@ function fixture() {
 }
 const ready = () => new Promise(resolve => setImmediate(resolve));
 for (const operation of ['create', 'update']) {
-    test(`${operation} string RPC sends and reads both voltage fields without dropping precision`, async () => {
+    test(`${operation} string RPC round trips independent nominal voltages and voltage tolerances`, async () => {
         const f = fixture();
         const form = { stringIndex: 1, stringName: 'String 1', cellQty: 110, floatVoltage: 2.3, boostVoltage: 2.45,
-            floatVoltageToleranceV: .125, boostVoltageToleranceV: .075 };
+            floatVoltageToleranceV: .125, boostVoltageToleranceV: .075, nominalCellVoltageV: 1.2, ratedVoltageV: 110,
+            ratedCapacity: 125 };
         const result = operation === 'create' ? f.api.createBmsString(form) : f.api.updateBmsString(1, form);
         await ready();
         const request = f.requests[0];
         assert.equal(request.method, `bms.strings.${operation}`);
         assert.equal(request.params.floatVoltageToleranceV, .125);
         assert.equal(request.params.boostVoltageToleranceV, .075);
-        f.respond(request, form);
+        assert.equal(request.params.nominalCellVoltageV, 1.2);
+        assert.equal(request.params.ratedVoltageV, 110);
+        assert.equal('chargeCurrentLimitA' in request.params, false);
+        f.respond(request, { ...form, chargeCurrentLimitA: 12.5 });
         const readback = await result;
         assert.equal(readback.floatVoltageToleranceV, .125);
         assert.equal(readback.boostVoltageToleranceV, .075);
+        assert.equal(readback.nominalCellVoltageV, 1.2);
+        assert.equal(readback.ratedVoltageV, 110);
+        assert.equal(readback.chargeCurrentLimitA, 12.5);
     });
 }
+test('string RPC preserves null nominal voltages on existing versions', async () => {
+    const f = fixture();
+    const result = f.api.listBmsStrings();
+    await ready();
+    f.respond(f.requests[0], { strings: [
+        { stringIndex: 1, cellQty: 110, nominalCellVoltageV: null, ratedVoltageV: null },
+        { stringIndex: 2, cellQty: 55 }
+    ] });
+    for (const item of await result) {
+        assert.equal(item.nominalCellVoltageV, null);
+        assert.equal(item.ratedVoltageV, null);
+    }
+});
 test('event RPC preserves nullable legacy and frozen new per-cell configuration', async () => {
     const f = fixture();
     for (const configuration of [{ floatVoltageToleranceV: 1, floatVoltageTolerancePerCellV: null, boostVoltageTolerancePerCellV: null },

@@ -23,7 +23,7 @@
 	import { getDefaultItem, getNavigationForConfig, loadDeviceConfig, type DeviceConfig } from '$lib/device-config';
 	import { accountItem, navigationGroups, type NavigationItem } from '$lib/navigation';
 	import { currentAppUser, saveBmsAppUser, signOutApp, type AppUser } from '$lib/services/app-auth';
-	import { BMS_SESSION_EXPIRED_MESSAGE, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, getBmsIdleReturnSettings, getBmsPrincipal, logoutBms } from '$lib/services/bms-api';
+	import { BMS_SESSION_EXPIRED_MESSAGE, clearBmsSession, expireBmsSession, hasBmsSession, onBmsSessionExpired, getBmsTimeStatus, getBmsIdleReturnSettings, getBmsPrincipal, logoutBms } from '$lib/services/bms-api';
 
 	let sidebarCollapsed = $state(false);
 	let compactViewport = $state(false);
@@ -43,7 +43,7 @@
 
 	$effect(() => {
 		bmsSessionRevision;
-		if (deviceConfig?.device.product !== 'bms' || !currentUser) {
+		if (deviceConfig?.device.product !== 'bms' || !currentUser || currentUser.passwordChangeRequired) {
 			idleReturn = null;
 			return;
 		}
@@ -54,7 +54,7 @@
 	});
 
 	$effect(() => {
-		if (!idleReturn?.enabled || !currentUser) return;
+		if (!idleReturn?.enabled || !currentUser || currentUser.passwordChangeRequired) return;
 		return watchIdleReturn(idleReturn.minutes,
 			() => !!document.querySelector('dialog[open], [aria-modal="true"], [data-idle-return-blocked="true"]'),
 			() => {
@@ -100,7 +100,7 @@
 
 	$effect(() => {
 		bmsSessionRevision;
-		if (!currentUser || deviceConfig?.device.product === 'rts') {
+		if (!currentUser || currentUser.passwordChangeRequired || deviceConfig?.device.product === 'rts') {
 			applianceTime = '';
 			return;
 		}
@@ -193,6 +193,13 @@
 		if (deviceConfig?.device.product === 'bms') activeItem = getDefaultItem(deviceConfig);
     }
 
+	function handleRecoveryPasswordChanged() {
+		clearBmsSession();
+		signOutApp();
+		currentUser = null;
+		loginReason = 'Password changed. Sign in with your new password.';
+	}
+
 	function handleSignOut() {
 		userMenuOpen = false;
 		signOutApp();
@@ -208,7 +215,7 @@
 </script>
 
 <svelte:head>
-	<title>{currentUser ? `${activeItem.label} | ${deviceConfig?.device.name ?? 'MAXiCom'}` : 'Sign in | MAXiCom'}</title>
+	<title>{!currentUser ? 'Sign in | MAXiCom' : currentUser.passwordChangeRequired ? 'Change password | MAXiCom' : `${activeItem.label} | ${deviceConfig?.device.name ?? 'MAXiCom'}`}</title>
 </svelte:head>
 
 <svelte:window onclick={() => userMenuOpen = false} onkeydown={(event) => event.key === 'Escape' && (userMenuOpen = false)} />
@@ -217,6 +224,9 @@
 	<div class="auth-loading"><img src="/brand/maxicom-logo.png" alt="MAXiCom" /><span></span></div>
 {:else if !currentUser}
 	<LoginPage reason={loginReason} config={deviceConfig} onAuthenticated={handleAuthenticated} />
+{:else if currentUser.passwordChangeRequired}
+	<LoginPage config={deviceConfig} onAuthenticated={handleAuthenticated}
+		recovery={{ username: currentUser.username, onChanged: handleRecoveryPasswordChanged, onCancel: handleSignOut }} />
 {:else}
 <div class:sidebar-collapsed={effectiveSidebarCollapsed} class="application-shell">
 	<AppSidebar collapsed={effectiveSidebarCollapsed} activeItem={activeItem.id} groups={visibleGroups} onSelect={selectItem} />

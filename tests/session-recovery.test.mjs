@@ -33,3 +33,26 @@ test('login awaits backend, propagates error and keeps RTS local auth',async()=>
  const failed=assert.rejects(login.signInApplication('admin','bad',{device:{product:'bms'}}),/Invalid username/);await ready();rejectAuth(new Error('Invalid username or password'));await failed;assert.equal(signedOut,1);
  await login.signInApplication('admin','secret',{device:{product:'rts'}});assert.equal(calls,2);
 });
+
+test('recovery login preserves the rotation requirement across session readback', async () => {
+ const f = fixture();
+ const result = { token: 'recovery-token', username: 'admin', roles: [], passwordChangeRequired: true };
+ const login = f.api.authenticateBms('admin', 'temporary-password');
+ await ready();
+ f.respond(f.requests[0], { result });
+ assert.equal((await login).passwordChangeRequired, true);
+ const profile = f.api.getBmsPrincipal();
+ await ready();
+ assert.equal(f.requests[1].params.token, result.token);
+ f.respond(f.requests[1], { result });
+ assert.equal((await profile).passwordChangeRequired, true);
+
+ const keyboard = f.api.notifyBmsKeyboard('normal');
+ await ready();
+ assert.deepEqual(f.requests[2].params, { action: 'normal' });
+ f.respond(f.requests[2], { result: {} });
+ await keyboard;
+ await f.api.notifyBmsKeyboard('dialer');
+ assert.equal(f.requests.length, 3);
+ assert.equal(f.api.bmsSessionToken(), result.token);
+});

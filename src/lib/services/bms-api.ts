@@ -9,6 +9,7 @@ type RpcResponse = { id:string; result?:Record<string,unknown>; error?:{message?
 export class BmsBackendError extends Error { constructor(message:string,public readonly code?:number,public readonly data?:unknown){super(message);this.name='BmsBackendError';} }
 export class BmsTransportError extends Error { constructor(message:string){super(message);this.name='BmsTransportError';} }
 const TOKEN_KEY='maxiems-platform-token';
+let recoverySessionToken:string|null=null;
 let connection:Promise<WebSocket>|null=null;
 let activeSocket:WebSocket|null=null;
 let connectionGeneration=0;
@@ -48,7 +49,7 @@ export async function openemsRpc<T=Record<string,unknown>>(method:string,params:
 
 export function bmsSessionToken(){return browser?sessionStorage.getItem(TOKEN_KEY):null;}
 export function hasBmsSession(){return !!bmsSessionToken();}
-export function clearBmsSession(){if(browser)sessionStorage.removeItem(TOKEN_KEY);}
+export function clearBmsSession(){recoverySessionToken=null;if(browser)sessionStorage.removeItem(TOKEN_KEY);}
 function reconnectPlatformReady(){
 	if(platformReadyReconnect)return platformReadyReconnect;
 	resetBmsConnection();
@@ -69,22 +70,30 @@ export async function platformReady(){
 		return response.ready===true;
 	}
 }
-export type BmsPrincipal = { username: string; roles: string[] };
+export type BmsPrincipal = { username: string; roles: string[]; passwordChangeRequired?: boolean };
 function principalFromResponse(response: Partial<BmsPrincipal>): BmsPrincipal {
     if (typeof response.username !== 'string' || !response.username || !Array.isArray(response.roles)
         || response.roles.some(role => typeof role !== 'string')) throw new Error('The platform returned an invalid account.');
-    return { username: response.username, roles: response.roles };
+    return {
+        username: response.username,
+        roles: response.roles,
+        ...(response.passwordChangeRequired === true ? { passwordChangeRequired: true } : {})
+    };
 }
 export async function authenticateBms(username: string, password: string): Promise<BmsPrincipal> {
     const response = await openemsRpc<Partial<BmsPrincipal> & { token?: unknown }>('platformAuthenticate', { username, password });
     if (typeof response.token !== 'string' || !response.token) throw new Error('The platform returned an invalid session token.');
     const principal = principalFromResponse(response);
     sessionStorage.setItem(TOKEN_KEY, response.token);
+    recoverySessionToken = principal.passwordChangeRequired ? response.token : null;
     sessionInvalidated = false;
     return principal;
 }
 export async function getBmsPrincipal(): Promise<BmsPrincipal> {
-    return principalFromResponse(await bmsRpc<Partial<BmsPrincipal>>('platformAuthenticateWithToken', {}));
+    const current = bmsSessionToken();
+    const principal = principalFromResponse(await bmsRpc<Partial<BmsPrincipal>>('platformAuthenticateWithToken', {}));
+    if (bmsSessionToken() === current) recoverySessionToken = principal.passwordChangeRequired ? current : null;
+    return principal;
 }
 export type BmsManagedAccount = { id: string; username: string; name: string; enabled: boolean; roles: string[] };
 export async function listBmsAccounts() {
@@ -96,16 +105,21 @@ export function createBmsAccount(input: { username: string; name: string; passwo
 export function updateBmsAccount(input: Pick<BmsManagedAccount, 'id' | 'enabled' | 'roles'>) {
     return bmsRpc<BmsManagedAccount>('platformAccounts.update', input);
 }
-export async function logoutBms(){const current=bmsSessionToken();try{if(current)await openemsRpc('platformLogout',{token:current});}finally{if(browser&&bmsSessionToken()===current)sessionStorage.removeItem(TOKEN_KEY);}}
+export async function logoutBms(){const current=bmsSessionToken();try{if(current)await openemsRpc('platformLogout',{token:current});}finally{if(browser&&bmsSessionToken()===current)clearBmsSession();}}
 export type BmsKeyboardAction='normal'|'dialer'|'hide';
-export async function notifyBmsKeyboard(action:BmsKeyboardAction,timeoutMs=1000){const current=bmsSessionToken();if(!current){if(action!=='normal')return;await openemsRpc('bms.tools.keyboard',{action},timeoutMs);return;}await openemsRpc('bms.tools.keyboard',{token:current,action},timeoutMs);}
+export async function notifyBmsKeyboard(action:BmsKeyboardAction,timeoutMs=1000){const current=bmsSessionToken();if(!current||current===recoverySessionToken){if(action!=='normal')return;await openemsRpc('bms.tools.keyboard',{action},timeoutMs);return;}await openemsRpc('bms.tools.keyboard',{token:current,action},timeoutMs);}
 function token(){const value=bmsSessionToken();if(!value){expireBmsSession(null);throw new Error(BMS_SESSION_EXPIRED_MESSAGE);}return value;}
 export function bmsRpc<T=Record<string,unknown>>(method:string,params:Record<string,unknown>={}){return openemsRpc<T>(method,{...params,token:token()});}
 
 export type SocCheckpointPolicy='DISABLED'|'PERSIST_DATABASE';
-export type BatteryString={id:string;configVersionId?:string;stringIndex:number;stringName:string;cellBrand:string;cellModel:string;cellQty:number;ratedCapacity:number;cutoffVoltage:number;floatVoltage:number;boostVoltage:number;floatVoltageToleranceV:number;boostVoltageToleranceV:number;rNew:number;serialPortId:string;dischargeCurrentDirection:DischargeCurrentDirection;socCheckpointPolicy:SocCheckpointPolicy};
-export type StringCreateFormData=Omit<BatteryString,'id'|'stringName'>;
-export type StringUpdateFormData=Omit<BatteryString,'id'|'stringIndex'>;
+export type NominalCellVoltageV=1.2|2;
+export type RatedStringVoltageV=110|220;
+export type BatteryString={id:string;configVersionId?:string;stringIndex:number;stringName:string;cellBrand:string;cellModel:string;cellQty:number;ratedCapacity:number;nominalCellVoltageV?:NominalCellVoltageV|null;ratedVoltageV?:RatedStringVoltageV|null;chargeCurrentLimitA?:number|null;cutoffVoltage:number;floatVoltage:number;boostVoltage:number;floatVoltageToleranceV:number;boostVoltageToleranceV:number;rNew:number;serialPortId:string;dischargeCurrentDirection:DischargeCurrentDirection;socCheckpointPolicy:SocCheckpointPolicy};
+type StringFormFields=Omit<BatteryString,'id'|'nominalCellVoltageV'|'ratedVoltageV'|'chargeCurrentLimitA'>&{
+    nominalCellVoltageV:NominalCellVoltageV; ratedVoltageV:RatedStringVoltageV;
+};
+export type StringCreateFormData=Omit<StringFormFields,'stringName'>;
+export type StringUpdateFormData=Omit<StringFormFields,'stringIndex'>;
 export type StringReadinessTrace={operationId:string;operation:string;expectedCellCount:number;startedAt:number;configAdminCompletedAt:number|null;componentsAvailableAt:number|null;firstTaReadAt:number|null;firstTcReadAt:number|null;completeReadAt:number|null;calculatorSnapshotAt:number|null;complete:boolean;successfulTaIds:number[];pendingTaIds:number[];failedTaIds:number[];tcState:'PENDING'|'SUCCESS'|'FAILED';calculatorFailureCount:number;observedFailureCount:number;restartCount:number};
 export type BmsEstimatorProvenance={method:string|null;state:string|null;quality:'VALID'|'ESTIMATED'|'PROVISIONAL'|'AUTHORITATIVE'|'RETAINED'|'UNAVAILABLE'|string;note:string|null};
 export type BmsCellMeasurementQuality='FRESH'|'RETAINED'|'STALE'|'UNAVAILABLE';
@@ -115,7 +129,25 @@ export type BmsDashboardItem={config:BatteryString;telemetry:BmsStringTelemetry;
 type OpenemsString=Partial<Record<keyof Omit<BatteryString,'id'>,unknown>>;
 function num(value:unknown,fallback=0){const parsed=Number(value);return Number.isFinite(parsed)?parsed:fallback;}
 function str(value:unknown,fallback=''){return typeof value==='string'?value:fallback;}
-function mapString(value:OpenemsString):BatteryString|null{const stringIndex=num(value.stringIndex);if(!Number.isInteger(stringIndex)||stringIndex<1)return null;return{id:`str${stringIndex}`,configVersionId:typeof value.configVersionId==="string"?value.configVersionId:undefined,stringIndex,stringName:str(value.stringName,`String ${stringIndex}`),cellBrand:str(value.cellBrand),cellModel:str(value.cellModel),cellQty:num(value.cellQty),ratedCapacity:num(value.ratedCapacity),cutoffVoltage:num(value.cutoffVoltage),floatVoltage:num(value.floatVoltage),boostVoltage:num(value.boostVoltage),floatVoltageToleranceV:stringVoltageTolerance(value.floatVoltageToleranceV),boostVoltageToleranceV:stringVoltageTolerance(value.boostVoltageToleranceV),rNew:num(value.rNew),serialPortId:str(value.serialPortId),dischargeCurrentDirection:value.dischargeCurrentDirection==='NEGATIVE'?'NEGATIVE':'POSITIVE',socCheckpointPolicy:str(value.socCheckpointPolicy,'DISABLED')==='PERSIST_DATABASE'?'PERSIST_DATABASE':'DISABLED'}}
+function mapString(value:OpenemsString):BatteryString|null{
+    const stringIndex=num(value.stringIndex);
+    if(!Number.isInteger(stringIndex)||stringIndex<1)return null;
+    const cellVoltage=nullableNumber(value.nominalCellVoltageV);
+    const stringVoltage=nullableNumber(value.ratedVoltageV);
+    return {
+        id:`str${stringIndex}`,configVersionId:typeof value.configVersionId==='string'?value.configVersionId:undefined,
+        stringIndex,stringName:str(value.stringName,`String ${stringIndex}`),cellBrand:str(value.cellBrand),cellModel:str(value.cellModel),
+        cellQty:num(value.cellQty),ratedCapacity:num(value.ratedCapacity),
+        nominalCellVoltageV:cellVoltage===1.2||cellVoltage===2?cellVoltage:null,
+        ratedVoltageV:stringVoltage===110||stringVoltage===220?stringVoltage:null,
+        chargeCurrentLimitA:nullableNumber(value.chargeCurrentLimitA),
+        cutoffVoltage:num(value.cutoffVoltage),floatVoltage:num(value.floatVoltage),boostVoltage:num(value.boostVoltage),
+        floatVoltageToleranceV:stringVoltageTolerance(value.floatVoltageToleranceV),boostVoltageToleranceV:stringVoltageTolerance(value.boostVoltageToleranceV),
+        rNew:num(value.rNew),serialPortId:str(value.serialPortId),
+        dischargeCurrentDirection:value.dischargeCurrentDirection==='NEGATIVE'?'NEGATIVE':'POSITIVE',
+        socCheckpointPolicy:str(value.socCheckpointPolicy,'DISABLED')==='PERSIST_DATABASE'?'PERSIST_DATABASE':'DISABLED'
+    };
+}
 function stringParams(form:StringCreateFormData|StringUpdateFormData,stringIndex?:number){return{...(stringIndex===undefined?{}:{stringIndex}),...form,startTaUnitId:1};}
 export async function listBmsStrings(){const response=await bmsRpc<{strings?:OpenemsString[]}>('bms.strings.list');return(response.strings??[]).map(mapString).filter((v):v is BatteryString=>v!==null).sort((a,b)=>a.stringIndex-b.stringIndex);}
 export async function getBmsStringData(stringIndex:number){const value=await bmsRpc<OpenemsString>('bms.strings.getData',{stringIndex});return mapString(value);}
@@ -158,7 +190,7 @@ export type BmsMonitoringAlarmDetail={alarm:string;cellIndex:number|null;observe
 export type BmsAlarmEvaluation='AVAILABLE'|'UNAVAILABLE'|'INVALID';
 export type BmsMonitoringFrame={stringKey:string;snapshotGeneration:string|null;snapshotSequence:number|null;publicationGeneration:string|null;publicationRevision:number|null;alarmEvaluations:Record<string,BmsAlarmEvaluation>;cellResistanceEvaluations?:Record<string,BmsAlarmEvaluation>;capturedAt:string|null;capturedAtEpochMs:number|null;currentMeasuredAtEpochMs:number|null;currentQuality:string;stale:boolean;measurements:BmsMonitoringMeasurements|null;cells:BmsMonitoringCell[];thresholds:BmsMonitoringThresholds|null;activeCalibration:BmsActiveCalibration|null;operatingMode:BmsMonitoringMode|null;currentDirectionMapping:string;alarmMask:number;activeAlarms:string[];alarmDetails:BmsMonitoringAlarmDetail[];qualityWarning:string|null;socEstimator:BmsEstimatorProvenance|null;sohEstimator:BmsEstimatorProvenance|null};
 export type BmsAlarmTransition={id:number;type:string;transitionedAt:string|null;actor:string|null;observedValue:number|null;thresholdValue:number|null;reason:string|null;sourceGeneration:string|null;sourceSequence:number|null;sourceCapturedAt:string|null;policyVersion:number};
-export type BmsAlarmOccurrence={id:number;stringKey:string;alarm:string;subjectKey:string;cellIndex:number|null;status:string;conditionActive:boolean;raisedAt:string|null;conditionClearedAt:string|null;clearedAt:string|null;acknowledgedAt:string|null;acknowledgedBy:string|null;triggerObservedValue:number|null;triggerThresholdValue:number|null;triggerReferenceKind?:string|null;triggerReferenceValue?:number|null;unit?:string|null;triggerReason:string|null;triggerGeneration:string|null;triggerSequence:number|null;triggerCapturedAt:string|null;activeCalibration:BmsActiveCalibration|null;policyVersion:number;triggerPolicyVersion:number|null;raiseSamples:number;clearSamples:number;hysteresisValue:number;hysteresisUnit:string;latching:boolean;transitions:BmsAlarmTransition[]};
+export type BmsAlarmOccurrence={id:number;stringKey:string;alarm:string;subjectKey:string;cellIndex:number|null;status:string;conditionActive:boolean;raisedAt:string|null;conditionClearedAt:string|null;clearedAt:string|null;acknowledgedAt:string|null;acknowledgedBy:string|null;triggerObservedValue:number|null;triggerThresholdValue:number|null;triggerReferenceKind?:string|null;triggerReferenceValue?:number|null;triggerReferenceEventId?:number|null;triggerReferenceSampleId?:number|null;unit?:string|null;triggerReason:string|null;triggerGeneration:string|null;triggerSequence:number|null;triggerCapturedAt:string|null;activeCalibration:BmsActiveCalibration|null;policyVersion:number;triggerPolicyVersion:number|null;raiseSamples:number;clearSamples:number;hysteresisValue:number;hysteresisUnit:string;latching:boolean;transitions:BmsAlarmTransition[]};
 export type BmsAlarmProcessorCheckpoint={publicationGeneration:string|null;publicationRevision:number|null;processedAt:string|null};
 export type BmsAlarmListResult={alarms:BmsAlarmOccurrence[];processorCheckpoint:BmsAlarmProcessorCheckpoint|null;nextCursor?:string|null};
 
@@ -178,7 +210,7 @@ function monitoringAlarmEvaluations(value:unknown):Record<string,BmsAlarmEvaluat
     return result;
 }
 function alarmTransition(value:unknown):BmsAlarmTransition{const v=object(value);return{id:num(v.id),type:str(v.type,'UNKNOWN'),transitionedAt:nullableString(v.transitionedAt),actor:nullableString(v.actor),observedValue:nullableNumber(v.observedValue),thresholdValue:nullableNumber(v.thresholdValue),reason:nullableString(v.reason),sourceGeneration:nullableString(v.sourceGeneration),sourceSequence:nullableNumber(v.sourceSequence),sourceCapturedAt:nullableString(v.sourceCapturedAt),policyVersion:num(v.policyVersion)};}
-function alarmOccurrence(value:unknown):BmsAlarmOccurrence{const v=object(value);return{id:num(v.id),stringKey:str(v.stringKey),alarm:str(v.alarm,'UNKNOWN'),subjectKey:str(v.subjectKey,'STRING'),cellIndex:nullableNumber(v.cellIndex),status:str(v.status,'UNKNOWN'),conditionActive:v.conditionActive===true,raisedAt:nullableString(v.raisedAt),conditionClearedAt:nullableString(v.conditionClearedAt),clearedAt:nullableString(v.clearedAt),acknowledgedAt:nullableString(v.acknowledgedAt),acknowledgedBy:nullableString(v.acknowledgedBy),triggerObservedValue:nullableNumber(v.triggerObservedValue),triggerThresholdValue:nullableNumber(v.triggerThresholdValue),triggerReferenceKind:nullableString(v.triggerReferenceKind),triggerReferenceValue:nullableNumber(v.triggerReferenceValue),unit:nullableString(v.unit),triggerReason:nullableString(v.triggerReason),triggerGeneration:nullableString(v.triggerGeneration),triggerSequence:nullableNumber(v.triggerSequence),triggerCapturedAt:nullableString(v.triggerCapturedAt),activeCalibration:activeCalibration(v.activeCalibration),policyVersion:num(v.policyVersion),triggerPolicyVersion:nullableNumber(v.triggerPolicyVersion),raiseSamples:num(v.raiseSamples),clearSamples:num(v.clearSamples),hysteresisValue:num(v.hysteresisValue),hysteresisUnit:str(v.hysteresisUnit),latching:v.latching===true,transitions:Array.isArray(v.transitions)?v.transitions.map(alarmTransition):[]};}
+function alarmOccurrence(value:unknown):BmsAlarmOccurrence{const v=object(value);return{id:num(v.id),stringKey:str(v.stringKey),alarm:str(v.alarm,'UNKNOWN'),subjectKey:str(v.subjectKey,'STRING'),cellIndex:nullableNumber(v.cellIndex),status:str(v.status,'UNKNOWN'),conditionActive:v.conditionActive===true,raisedAt:nullableString(v.raisedAt),conditionClearedAt:nullableString(v.conditionClearedAt),clearedAt:nullableString(v.clearedAt),acknowledgedAt:nullableString(v.acknowledgedAt),acknowledgedBy:nullableString(v.acknowledgedBy),triggerObservedValue:nullableNumber(v.triggerObservedValue),triggerThresholdValue:nullableNumber(v.triggerThresholdValue),triggerReferenceKind:nullableString(v.triggerReferenceKind),triggerReferenceValue:nullableNumber(v.triggerReferenceValue),triggerReferenceEventId:nullableNumber(object(v.triggerReference).calibrationEventId),triggerReferenceSampleId:nullableNumber(v.triggerReferenceSampleId),unit:nullableString(v.unit),triggerReason:nullableString(v.triggerReason),triggerGeneration:nullableString(v.triggerGeneration),triggerSequence:nullableNumber(v.triggerSequence),triggerCapturedAt:nullableString(v.triggerCapturedAt),activeCalibration:activeCalibration(v.activeCalibration),policyVersion:num(v.policyVersion),triggerPolicyVersion:nullableNumber(v.triggerPolicyVersion),raiseSamples:num(v.raiseSamples),clearSamples:num(v.clearSamples),hysteresisValue:num(v.hysteresisValue),hysteresisUnit:str(v.hysteresisUnit),latching:v.latching===true,transitions:Array.isArray(v.transitions)?v.transitions.map(alarmTransition):[]};}
 export async function getBmsMonitoring(stringKey:string):Promise<BmsMonitoringFrame|null>{
     const response=await bmsRpc<{contractVersion?:unknown;frame?:unknown}>('bms.monitoring.get',{stringKey});
     // V1 included an unused calculationSnapshot; V2 removed it and V3 keeps the same JSON projection.
@@ -294,9 +326,33 @@ export type CalibrationEventDetail=CalibrationEventSummary&{referenceCalibration
 /** Persisted measurement snapshot returned by bms.calibration.samples. */
 export type CalibrationCellSample={cellIndex:number;voltageV:number|null;temperatureC:number|null;resistanceUohm:number|null;socPct:number|null;socMethod:string|null;sohPct:number|null;sohMethod:string|null;quality:string|null;availabilityWarning:string|null};
 export type CalibrationSample={sampleId:number;calibrationEventId:number;calibrationStageId:number;calibrationProcessId:number|null;processAttemptNumber:number|null;snapshotGeneration:string;snapshotSequence:number;measurementTime:string|null;persistenceReason:string|null;quality:string|null;blockerReason:string|null;rawCurrentA:number|null;domainCurrentA:number|null;currentDirection:DischargeCurrentDirection|null;mappingVersion:number|null;currentMeasuredAt:string|null;currentQuality:string|null;stringVoltageV:number|null;midpointVoltageV:number|null;averageVoltageV:number|null;ambientTemperatureC:number|null;averageCellTemperatureC:number|null;deltaSeconds:number|null;deltaAh:number|null;rawUsedAh:number|null;representativeDischargeTemperatureC:number|null;temperatureFactorKc:number|null;correctedUsedAh:number|null;socPct:number|null;socMethod:string|null;dodPct:number|null;floatTargetVoltageV:number|null;boostTargetVoltageV:number|null;createdAt:string|null;cells:CalibrationCellSample[];usedConfig?:Record<string,string|number>};
+export type CalibrationManualCompletionMeasurement = {
+	measuredAt: string;
+	quality: string;
+	stringVoltageV?: number | null;
+	currentA?: number | null;
+	ambientTemperatureC?: number | null;
+	criteria?: Array<{ label: string; unit: string; actual?: number | null; minimum?: number | null;
+		maximum?: number | null; met?: boolean | null }>;
+};
+export type CalibrationManualCompletionPreview = CalibrationManualCompletionMeasurement & {
+	snapshotGeneration: string;
+	snapshotSequence: number;
+	blockers: string[];
+	canComplete: boolean;
+};
 export type CalibrationTransition={transitionId:number;calibrationEventId:number;calibrationStageId:number;fromState:string|null;toState:string;action:string;reason:string|null;actorId:string|null;actorName:string|null;evidence:unknown;resultingEventVersion:number;transitionOrder:number;occurredAt:string|null};
 export type CalibrationManualEvidence={evidenceId:number;calibrationEventId:number;calibrationStageId:number;evidenceType:string;status:string;numericValue:number|null;textValue:string|null;unit:string|null;instrumentId:string|null;instrumentResolution:number|null;instrumentAccuracy:number|null;calibrationReference:string|null;actorId:string|null;actorName:string|null;note:string|null;externalReference:string|null;calibrationSampleId:number|null;recordedAt:string|null};
 export type CalibrationReportHistory={reportSchemaVersion:number;data:unknown;generatedAt:string|null;generatedBy:string|null}|null;
+export type CalibrationRemainingCapacityEstimate = {
+	method: 'FROZEN_BASELINE_VOLTAGE_V1';
+	status: 'ESTIMATED' | 'INSUFFICIENT_EVIDENCE';
+	remainingCapacityAh: number | null;
+	limitingCellIndex: number | null;
+	minimumEstimatedSohPct: number | null;
+	baselineRunId: number | null;
+	sampleId: number;
+};
 export type CalibrationHistory={transitions:CalibrationTransition[];evidence:CalibrationManualEvidence[];report:CalibrationReportHistory};
 export type CreateCalibrationEventInput={stringIndex:number;currentDirection:DischargeCurrentDirection}&({eventType:'MONTHLY_INSPECTION'}|{eventType:'SIX_MONTH_INSPECTION';targetDodPercent:number}|{eventType:'INITIAL_BASELINE';dischargeMethod:'C10'|'C5';dischargeEndpointMode:'FULL_CUTOFF';chargeCurrentLimitA?:number});
 export type AppendCalibrationEvidenceInput={calibrationEventId:number;calibrationStageId:number;expectedEventVersion:number;evidenceType:string;status:'RECORDED'|'PASS'|'FAIL'|'MISSING_NOT_AVAILABLE'|'NOT_APPLICABLE'|'DATA_INVALID';numericValue?:number;textValue?:string;unit?:string;note?:string;calibrationSampleId?:number};
@@ -326,7 +382,18 @@ export function loadCalibrationCurvePoints(input:{calibrationEventId:number;cali
 export function executeCalibrationStageAction(calibrationEventId:number,calibrationStageId:number,actionCode:CalibrationActionCode,expectedEventVersion:number,reason?:string,acknowledgedEvidence:string[]=[]){return bmsRpc<CalibrationEventDetail>('bms.calibration.executeStageAction',{calibrationEventId,calibrationStageId,actionCode,expectedEventVersion,...(reason?.trim()?{reason:reason.trim()}:{}),acknowledgedEvidence});}
 export function redoCalibrationStage(calibrationEventId:number,calibrationStageId:number,expectedEventVersion:number,reason:string){return bmsRpc<CalibrationEventDetail>('bms.calibration.redoStage',{calibrationEventId,calibrationStageId,expectedEventVersion,reason:reason.trim()});}
 export function startCalibrationProcess(calibrationEventId:number,calibrationStageId:number,calibrationProcessId:number,expectedEventVersion:number){return bmsRpc<CalibrationEventDetail>('bms.calibration.startProcess',{calibrationEventId,calibrationStageId,calibrationProcessId,expectedEventVersion});}
-export function completeCalibrationProcess(calibrationEventId:number,calibrationStageId:number,calibrationProcessId:number,expectedEventVersion:number,reason?:string){return bmsRpc<CalibrationEventDetail>('bms.calibration.completeProcess',{calibrationEventId,calibrationStageId,calibrationProcessId,expectedEventVersion,...(reason?.trim()?{reason:reason.trim()}:{})});}
+export function previewManualCalibrationCompletion(calibrationEventId: number, calibrationStageId: number,
+	calibrationProcessId: number, expectedEventVersion: number) {
+	return bmsRpc<CalibrationManualCompletionPreview>('bms.calibration.previewManualCompletion',
+		{ calibrationEventId, calibrationStageId, calibrationProcessId, expectedEventVersion });
+}
+export function completeCalibrationProcess(calibrationEventId: number, calibrationStageId: number,
+	calibrationProcessId: number, expectedEventVersion: number, reason?: string,
+	reviewedSnapshot?: Pick<CalibrationManualCompletionPreview, 'snapshotGeneration' | 'snapshotSequence'>) {
+	return bmsRpc<CalibrationEventDetail>('bms.calibration.completeProcess',
+		{ calibrationEventId, calibrationStageId, calibrationProcessId, expectedEventVersion,
+			...(reason?.trim() ? { reason: reason.trim() } : {}), ...reviewedSnapshot });
+}
 export function confirmCalibrationDischargeStopped(calibrationEventId:number,calibrationStageId:number,calibrationProcessId:number,expectedEventVersion:number){return bmsRpc<CalibrationEventDetail>('bms.calibration.confirmDischargeStopped',{calibrationEventId,calibrationStageId,calibrationProcessId,expectedEventVersion});}
 
 export type EmailSettings={enabled:boolean;host:string;port:number;security:'plain'|'starttls'|'tls';username:string;passwordConfigured:boolean;senderAddress:string;senderName:string;recipients:string[];categories:string[];sendRecovery:boolean;reminderMinutes:number};
@@ -421,11 +488,21 @@ export type BmsAssetTestReference = {
     averageResistanceUohm: number | null; averageCellTemperatureC: number | null;
     socPct: number | null; sohPct: number | null;
 };
+export type BmsAssetStringConfiguration = {
+    versionId: string; manufacturer: string | null; ratedCapacity: number | null; cellQty: number;
+    nominalCellVoltageV?: NominalCellVoltageV | null; ratedVoltageV: RatedStringVoltageV | null; chargeCurrentLimitA: number | null;
+    floatVoltage: number | null; boostVoltage: number | null;
+    floatVoltageToleranceV: number; boostVoltageToleranceV: number;
+};
 export type BmsAssetStringResult = {
     stringId: string; profile: BmsDeviceProfile | null; updatedAt: string | null;
+    configuration?: BmsAssetStringConfiguration;
     reference?: BmsAssetTestReference | null;
 };
-export type BmsAssetSaveResult = { siteProfile: BmsSiteProfile; stringProfile?: BmsDeviceProfile; updatedAt: string };
+export type BmsAssetSaveResult = {
+    siteProfile: BmsSiteProfile; stringProfile?: BmsDeviceProfile; updatedAt: string;
+    configuration?: BmsAssetStringConfiguration;
+};
 export type BmsSohHistoryPoint = { soh: number; measuredAt: string; source: string; sourceEventId?: number | null };
 export function getBmsAssetSite(): Promise<BmsAssetSiteResult> {
 	return bmsRpc<BmsAssetSiteResult>('bms.assets.site.get');

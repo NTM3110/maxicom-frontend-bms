@@ -12,11 +12,11 @@
         { bit: '2 / 3', title: 'Battery voltage', help: 'Low voltage must be lower than high voltage.', fields: [
             { key: 'batteryVoltageLowV', label: 'Low voltage', unit: 'V', min: 0, step: 0.1 },
             { key: 'batteryVoltageHighV', label: 'High voltage', unit: 'V', min: 0, step: 0.1 }] },
-        { bit: '4', title: 'Cell resistance', help: 'Uses the accepted Initial Baseline value for the same cell.', fields: [{ key: 'resistanceBaselineMultiplier', label: 'Baseline multiplier', unit: '×', min: 1, step: 0.01 }] },
+        { bit: '4', title: 'Cell resistance', help: 'Uses the same cell from the latest approved Initial Baseline or six-month inspection.', fields: [{ key: 'resistanceBaselineMultiplier', label: 'Baseline multiplier', unit: '×', min: 1, step: 0.01 }] },
         { bit: '5', title: 'Cell temperature', help: 'Either difference can trigger the condition.', fields: [
             { key: 'cellTemperatureAboveAverageC', label: 'Above cell average', unit: '°C', min: 0, step: 0.1 },
             { key: 'cellTemperatureAboveAmbientC', label: 'Above ambient', unit: '°C', min: 0, step: 0.1 }] },
-        { bit: '6', title: 'Float charge overcurrent', help: 'Applies in Float mode with valid current and a usable Float baseline.', fields: [{ key: 'floatCurrentBaselineMultiplier', label: 'Float baseline multiplier', unit: '×', min: 0, step: 0.1 }] },
+        { bit: '6', title: 'Float charge overcurrent', help: 'Applies in Float with valid current and a Float reference from the latest approved test.', fields: [{ key: 'floatCurrentBaselineMultiplier', label: 'Float baseline multiplier', unit: '×', min: 0, step: 0.1 }] },
         { bit: '7', title: 'Charge overcurrent', help: 'Applies during charging / Float. An explicit calibration current limit takes priority.', fields: [{ key: 'chargeOvercurrentCapacityFraction', label: 'Rated capacity fraction', unit: 'C', min: 0, max: 1, step: 0.01 }] },
         { bit: '8', title: 'Low SoC', help: 'Uses the calculated string SoC.', fields: [{ key: 'lowSocPct', label: 'Below', unit: '%', min: 0, max: 100, step: 0.1 }] },
         { bit: '9', title: 'High ambient temperature', help: 'Uses a fresh, valid ambient measurement.', fields: [{ key: 'highAmbientTemperatureC', label: 'Above', unit: '°C', min: 0, step: 0.1 }] },

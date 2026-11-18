@@ -10,6 +10,7 @@
 		monthlyInspectionAssessment,
 		type CalibrationEventDetail,
 		type CalibrationHistory,
+		type CalibrationRemainingCapacityEstimate,
 		type CalibrationSample,
 		type CalibrationStage
 	} from '$lib/services/bms-api';
@@ -34,11 +35,14 @@
 	let monthlyAssessment = $derived(monthlyInspectionAssessment(monthlyStage?.properties ?? null));
 	let finalizedSample = $derived(selectFinalizedMonthlySample(monthlySamples, monthlyAssessment.snapshotSequence));
 
-	let sixMonthSample = $derived.by(() => {
-		const report = history?.report?.data as { dischargeResult?: { id?: number } } | null;
-		return samples.find(sample => sample.sampleId === report?.dischargeResult?.id
-			&& sample.persistenceReason === 'TARGET_DOD') ?? null;
-	});
+	let sixMonthReport = $derived(history?.report?.data as {
+		dischargeResult?: { id?: number };
+		remainingCapacityEstimate?: CalibrationRemainingCapacityEstimate;
+	} | null | undefined);
+	let sixMonthSample = $derived(samples.find(sample => sample.sampleId === sixMonthReport?.dischargeResult?.id
+		&& sample.persistenceReason === 'TARGET_DOD') ?? null);
+	let sixMonthEstimate = $derived(sixMonthSample && sixMonthReport?.remainingCapacityEstimate?.sampleId === sixMonthSample.sampleId
+		? sixMonthReport?.remainingCapacityEstimate : undefined);
 
 	onMount(() => { void loadPersistedMeasurements(); });
 
@@ -168,6 +172,16 @@
 				<div><dt>Target DoD</dt><dd>{number(typeof event.configuration.targetDodPercent === 'number' ? event.configuration.targetDodPercent : null, '%')}</dd></div>
 				<div><dt>Discharged capacity at target</dt><dd>{number(sixMonthSample?.rawUsedAh ?? null, 'Ah')}</dd></div>
 				<div><dt>Saved sample</dt><dd>{sixMonthSample ? `#${sixMonthSample.sampleId}` : '—'}</dd></div>
+				{#if sixMonthEstimate?.method === 'FROZEN_BASELINE_VOLTAGE_V1'}
+					<div><dt>Estimated remaining capacity</dt><dd>{sixMonthEstimate.status === 'ESTIMATED'
+						? number(sixMonthEstimate.remainingCapacityAh, 'Ah') : 'Insufficient baseline or measurement data'}</dd></div>
+					{#if sixMonthEstimate.status === 'ESTIMATED' && sixMonthEstimate.limitingCellIndex != null}
+						<div><dt>Limiting cell</dt><dd>#{sixMonthEstimate.limitingCellIndex}</dd></div>
+					{/if}
+					{#if sixMonthEstimate.status === 'ESTIMATED' && sixMonthEstimate.minimumEstimatedSohPct != null}
+						<div><dt>Estimated minimum cell SoH</dt><dd>{number(sixMonthEstimate.minimumEstimatedSohPct, '%')}</dd></div>
+					{/if}
+				{/if}
 			</dl>
 			{#if sixMonthSample}<CalibrationSampleSettings settings={sixMonthSample.usedConfig} />{/if}
 		</section>
@@ -187,7 +201,6 @@
 				<div><span>String voltage</span><strong>{number(monthlyAssessment.stringVoltageV, 'V')}</strong></div>
 				<div><span>Midpoint voltage</span><strong>{number(monthlyAssessment.midpointVoltageV, 'V')}</strong></div>
 				<div><span>Float current</span><strong>{number(monthlyAssessment.floatCurrentA, 'A')} · {result(monthlyAssessment.floatCurrentPass)}</strong></div>
-				<div><span>Previous Monthly event</span><strong>{monthlyAssessment.previousMonthlyEventId == null ? '—' : `#${monthlyAssessment.previousMonthlyEventId}`}</strong></div>
 				<div><span>Previous float current</span><strong>{number(monthlyAssessment.previousMonthlyFloatCurrentA, 'A')}</strong></div>
 				<div><span>Previous measurement time</span><strong>{epochTime(monthlyAssessment.previousMonthlyMeasuredAt)}</strong></div>
 				<div><span>Current deviation</span><strong>{number(monthlyAssessment.relativeDeviationPercent, '%', 1)}</strong></div>

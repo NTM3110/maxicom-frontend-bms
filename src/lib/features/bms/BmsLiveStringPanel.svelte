@@ -41,7 +41,6 @@
 	});
 	let cellGroups=$derived.by(()=>{const split=Math.ceil(cells.length/2);return[cells.slice(0,split),cells.slice(split)]});
 	let apiCells=$derived(item.telemetry.cells.filter(cell=>hasMeasurement(cell)));
-	let dcLevel=$derived(item.config.cellQty<=55?'110 V DC':'220 V DC');
 	let alarmsByCell = $derived.by(() => {
 		const byCell = new Map<number, BmsAlarmOccurrence[]>();
 		for (const alarm of alarmOccurrences ?? []) {
@@ -115,22 +114,24 @@
 </script>
 
 <article class="string-panel" data-idle-return-blocked={exporting}>
-	<header class="string-head" class:has-calibration={calibration !== null}>
-		<div class="string-title"><span class="string-icon"><BatteryCharging size={18}/></span><div><div class="title-line"><h2>{stringLabel}</h2><span>{dcLevel}</span></div><p>{item.config.cellBrand || 'Unknown brand'} · {item.config.cellModel || 'Unknown model'}</p></div></div>
+	<header class="string-head" class:expanded class:has-calibration={calibration !== null}>
+		<div class="string-title"><span class="string-icon"><BatteryCharging size={18}/></span><div><div class="title-line"><h2>{stringLabel}</h2>{#if item.config.ratedVoltageV != null}<span>{item.config.ratedVoltageV} V DC</span>{/if}</div><p>{item.config.cellBrand || 'Unknown brand'} · {item.config.cellModel || 'Unknown model'}</p></div></div>
 		<div class="head-actions">{#if expanded}
-			<label class="export-format">
-				<span class="sr-only">Current measurement export format</span>
-				<select bind:value={exportFormat} disabled={exporting}>
-					<option value="XLSX">Excel</option>
-					<option value="PDF">PDF</option>
-				</select>
-			</label>
-			<button type="button" onclick={exportCurrent} disabled={exporting}><Download size={16} />
-				{exporting ? 'Exporting…' : 'Export current data'}
-			</button>
+			<div class="export-controls">
+				<label class="export-format">
+					<span class="sr-only">Current measurement export format</span>
+					<select bind:value={exportFormat} disabled={exporting}>
+						<option value="XLSX">Excel</option>
+						<option value="PDF">PDF</option>
+					</select>
+				</label>
+				<button class="export-button" type="button" aria-label="Export current data" onclick={exportCurrent} disabled={exporting}><Download size={16} />
+					{exporting ? 'Exporting…' : 'Export'}
+				</button>
+			</div>
 		{/if}{#if expanded && onOpenHistory}
 			<button type="button" onclick={onOpenHistory}><History size={16} /> History</button>
-		{/if}<button type="button" title={expanded?"Minimize string details":"Expand string details"} aria-label={`${expanded?'Minimize':'Expand'} ${stringLabel} details`} aria-expanded={expanded} aria-controls={`string-details-${item.config.id}`} onclick={onToggleExpanded}>{#if expanded}<Minimize2 size={18}/>{:else}<Maximize2 size={18}/>{/if}</button></div>
+		{/if}<button class="detail-toggle" type="button" title={expanded?"Minimize string details":"Expand string details"} aria-label={`${expanded?'Minimize':'Expand'} ${stringLabel} details`} aria-expanded={expanded} aria-controls={`string-details-${item.config.id}`} onclick={onToggleExpanded}>{#if expanded}<Minimize2 size={18}/>{:else}<Maximize2 size={18}/>{/if}</button></div>
 		{#if calibration}
 			<div class="header-calibration"><BmsActiveCalibrationStatus event={calibration} {expanded} onOpen={onOpenCalibration} /></div>
 		{/if}
@@ -237,7 +238,60 @@
 </article>
 
 <style>
-	.export-format select { height:40px; padding:0 9px; border:1px solid #d6dfeb; border-radius:7px; background:white; color:#40516b; }
+	.head-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 10px;
+	}
+	.head-actions button {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		gap: 7px;
+		width: auto;
+		min-height: 40px;
+		padding: 0 13px;
+		border: 1px solid #d9e2ef;
+		border-radius: 8px;
+		color: #36588f;
+		background: #fff;
+		font: inherit;
+		font-size: 14px;
+		font-weight: 500;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.head-actions button:hover { border-color: #b8c9e4; background: #f1f5fc; }
+	.head-actions button:focus-visible,
+	.export-format select:focus-visible { outline: 2px solid #2653ba; outline-offset: 3px; }
+	.head-actions button:disabled { opacity: .6; cursor: wait; }
+	.export-controls { display: inline-flex; flex: none; align-items: center; }
+	.export-format { display: flex; }
+	.export-format select {
+		box-sizing: border-box;
+		min-width: 84px;
+		height: 40px;
+		padding: 0 10px;
+		border: 1px solid #c5d4eb;
+		border-right: 0;
+		border-radius: 8px 0 0 8px;
+		background: #f5f8fd;
+		color: #36588f;
+		font: inherit;
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.head-actions .export-button { border-color: #2452b5; border-radius: 0 8px 8px 0; color: #fff; background: #2452b5; }
+	.head-actions .export-button:hover { border-color: #1c4192; background: #1c4192; }
+	.head-actions .detail-toggle { width: 40px; height: 40px; padding: 0; }
+	@container (max-width: 620px) {
+		.string-head.expanded { grid-template-columns: minmax(0, 1fr); }
+		.expanded .head-actions { grid-column: 1 / -1; justify-content: flex-start; }
+		.expanded .detail-toggle { margin-left: auto; }
+	}
 	.export-error { margin:0; padding:10px 14px; color:#a5342c; background:#fff3f2; }
 	.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
@@ -252,7 +306,7 @@
 		border-bottom: 1px solid #e8edf4;
 	}
 	.header-calibration { grid-column: 1 / -1; min-width: 0; }
-	.string-title{display:flex;align-items:center;gap:10px;min-width:0;flex:1}.string-title>div{min-width:0}.string-icon{display:grid;flex:0 0 38px;width:38px;height:38px;place-items:center;border-radius:9px;color:#2653ba;background:#eaf0ff}.title-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.title-line h2{margin:0;overflow:hidden;color:#253956;font-size:17px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.title-line>span{padding:3px 8px;border-radius:10px;color:#40619a;background:#eef3fb;font-size:11px;white-space:nowrap}.string-title p{margin:4px 0 0;overflow:hidden;color:#6f7d91;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.head-actions{display:flex;flex-shrink:0;align-items:center}.head-actions button{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;padding:0;border:1px solid #d9e2ef;border-radius:7px;color:#36588f;background:#fff;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}.head-actions button:hover{border-color:#c6d4e8;background:#f5f8fc}.overall-status{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:13px;font-size:11px;white-space:nowrap}.overall-status i,.meta-state i,.status-channels strong i,.legend i,.cell-group td:first-child i{width:7px;height:7px;border-radius:50%}.overall-status.normal{color:#267449;background:#e9f7ee}.overall-status.normal i,.meta-state.normal i,.status-channels .live strong i,.legend i.normal,.cell-group tr.normal td:first-child i{background:#39a867}.overall-status.alarm{color:#a93a31;background:#fff0ef}.overall-status.alarm i,.legend i.alarm,.cell-group tr.alarm td:first-child i{background:#d8473e}.overall-status.offline{color:#687588;background:#eef1f5}.overall-status.offline i,.meta-state.offline i,.legend i.offline,.cell-group tr.offline td:first-child i{background:#98a3b2}.legend i.retained,.cell-group tr.retained td:first-child i{background:#d99b2b}.meta-state.pending i{background:#dfa83e}
+	.string-title{display:flex;align-items:center;gap:10px;min-width:0;flex:1}.string-title>div{min-width:0}.string-icon{display:grid;flex:0 0 38px;width:38px;height:38px;place-items:center;border-radius:9px;color:#2653ba;background:#eaf0ff}.title-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.title-line h2{margin:0;overflow:hidden;color:#253956;font-size:17px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.title-line>span{padding:3px 8px;border-radius:10px;color:#40619a;background:#eef3fb;font-size:11px;white-space:nowrap}.string-title p{margin:4px 0 0;overflow:hidden;color:#6f7d91;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.overall-status{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:13px;font-size:11px;white-space:nowrap}.overall-status i,.meta-state i,.status-channels strong i,.legend i,.cell-group td:first-child i{width:7px;height:7px;border-radius:50%}.overall-status.normal{color:#267449;background:#e9f7ee}.overall-status.normal i,.meta-state.normal i,.status-channels .live strong i,.legend i.normal,.cell-group tr.normal td:first-child i{background:#39a867}.overall-status.alarm{color:#a93a31;background:#fff0ef}.overall-status.alarm i,.legend i.alarm,.cell-group tr.alarm td:first-child i{background:#d8473e}.overall-status.offline{color:#687588;background:#eef1f5}.overall-status.offline i,.meta-state.offline i,.legend i.offline,.cell-group tr.offline td:first-child i{background:#98a3b2}.legend i.retained,.cell-group tr.retained td:first-child i{background:#d99b2b}.meta-state.pending i{background:#dfa83e}
 	.status-panel{border-bottom:1px solid #e4eaf2;background:#fbfcfe}.status-panel>header,.string-data>header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:43px;padding:9px 13px}.status-panel>header{border-bottom:1px solid #e9eef5;background:#f6f9fd}.status-panel h3{margin:0;color:#354862;font-size:13px;font-weight:500}.string-data h3{margin:0;color:#2f435f;font-size:16px;font-weight:600}.status-channels{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:12px;background:#fff}.status-channels>div{min-width:0;padding:0 8px;border-right:1px solid #e8edf4}.status-channels>div:first-child{padding-left:0}.status-channels>div:last-child{padding-right:0;border-right:0}.status-channels span,.status-channels strong{display:block}.status-channels span{overflow:hidden;color:#758399;font-size:11px;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.status-channels strong{display:flex;align-items:center;gap:5px;margin-top:5px;color:#6d7889;font-size:12px;font-weight:500}.status-channels strong i{background:#a4aeba}.status-channels .live strong{color:#28744d}.status-meta{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;align-items:center;min-height:38px;padding:0 12px;border-top:1px solid #edf1f5;color:#617086;background:#f8fafd;font-size:11px}.status-meta>span{overflow:hidden;padding-right:8px;text-overflow:ellipsis;white-space:nowrap}.meta-state{display:inline-flex!important;align-items:center;gap:5px;color:#4b5e77;font-weight:500}.status-note{display:flex;align-items:center;min-height:34px;padding:7px 12px;border-top:1px solid #e7efe9;overflow:hidden;color:#406b55;background:#f4faf6;font-size:11px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}.status-note.warning{border-color:#efdfb8;color:#806127;background:#fff9eb}
 	.string-data{border-bottom:0}.string-data>header{min-height:43px;padding:8px 13px;border-top:1px solid #e8edf4;border-bottom:1px solid #e8edf4;background:#f6f9fd}.string-data header span{color:#68778d;font-size:12px}
 	.metric-grid {
@@ -318,7 +372,7 @@
 	/* The two header rows stick together to .cell-scroll; no clipped ancestor or guessed title height. */
 	/* Keep table-cell semantics. Flex on a <td> creates a phantom blank column in Chromium. */
 	.cell-group td:first-child{display:table-cell;gap:0}.cell-id{display:inline-flex;align-items:center;gap:8px}.cell-id small{color:inherit;font-size:9px;font-weight:500;text-transform:uppercase}
-	.string-title{gap:11px}.string-icon{width:42px;height:42px;flex-basis:42px}.title-line h2{font-size:20px;font-weight:600}.title-line>span{padding:4px 9px;font-size:13px}.string-title p{margin-top:5px;color:#596b83;font-size:14px}.head-actions button{height:40px;padding:0 12px;font-size:14px}.overall-status{padding:7px 11px;font-size:13px;font-weight:500}.overall-status i,.meta-state i,.status-channels strong i,.legend i,.cell-group td:first-child i{width:8px;height:8px}
+	.string-title{gap:11px}.string-icon{width:42px;height:42px;flex-basis:42px}.title-line h2{font-size:20px;font-weight:600}.title-line>span{padding:4px 9px;font-size:13px}.string-title p{margin-top:5px;color:#596b83;font-size:14px}.overall-status{padding:7px 11px;font-size:13px;font-weight:500}.overall-status i,.meta-state i,.status-channels strong i,.legend i,.cell-group td:first-child i{width:8px;height:8px}
 	.status-panel>header{min-height:50px;padding:10px 14px}.status-panel h3{color:#30455f;font-size:16px;font-weight:600}.status-channels{padding:14px}.status-channels>div{padding:0 9px}.status-channels span{color:#596b82;font-size:13px;line-height:1.3}.status-channels strong{gap:6px;margin-top:6px;color:#56667c;font-size:14px}.status-meta{min-height:46px;padding:0 14px;color:#52637a;font-size:13px}.meta-state{gap:6px;color:#40546f}.status-note{min-height:42px;padding:9px 14px;color:#35664d;font-size:13px;line-height:1.4}
 	.chart-block>header{padding:13px 14px 0}.chart-block h3{color:#30455f;font-size:16px;font-weight:600}.chart-block header span{color:#596b82;font-size:13px}.chart-empty{height:230px;color:#596b82;font-size:14px}
 	@container(max-width:620px){.status-channels{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 0}.status-channels>div:nth-child(3){border-right:0}.status-meta{grid-template-columns:1fr 1fr;gap:7px 10px;padding-top:8px;padding-bottom:8px}.status-meta>span:last-child{grid-column:1/-1}.cell-toolbar{align-items:stretch;flex-direction:column}.tabs{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}.tabs button{min-width:0;height:auto;min-height:44px;padding:5px 7px;white-space:normal;overflow-wrap:anywhere}.cell-columns{grid-template-columns:1fr}}

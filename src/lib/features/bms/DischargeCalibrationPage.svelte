@@ -4,11 +4,13 @@
 	import { AlertTriangle, BatteryCharging, CheckCircle2, ClipboardList, Play, RefreshCw, ShieldAlert } from '@lucide/svelte';
 	import CalibrationEventManagement from './CalibrationEventManagement.svelte';
 	import CalibrationEventReport from './CalibrationEventReport.svelte';
+	import ManualCompletionMeasurement from './ManualCompletionMeasurement.svelte';
 	import InitialBaselinePreview from './InitialBaselinePreview.svelte';
 	import { initialBaselineStep, type InitialBaselineRealAdapter } from './initial-baseline-real';
 	import BmsCompactCellVoltageTable from './BmsCompactCellVoltageTable.svelte';
 	import { createInitialBaselineDemoTicket, loadInitialBaselineDemoTicket, removeInitialBaselineDemoTicket as clearInitialBaselineDemoTicket, saveInitialBaselineDemoTicket, type InitialBaselineDemoTicket } from './initial-baseline-demo';
 	import { formatCalibrationTime } from '$lib/services/calibration-time';
+
 	import {
 		appendCalibrationEvidence,
 		configureCalibrationDischargeMonitor,
@@ -31,6 +33,8 @@
 		startCalibrationEvent,
 		startCalibrationProcess,
 		completeCalibrationProcess,
+		previewManualCalibrationCompletion,
+		type CalibrationManualCompletionPreview,
 		confirmCalibrationDischargeStopped,
 		type BatteryString,
 		type BmsStringTelemetry,
@@ -42,6 +46,8 @@
 		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample,
 		type DischargeCurrentDirection
 	} from '$lib/services/bms-api';
+
+	const DEFAULT_SIX_MONTH_DOD_PERCENT = 50;
 
 	let { initialStringIndex = 0, initialEventId = 0, canOperate = true, canSelectBaseline = false }: { initialStringIndex?: number; initialEventId?: number; canOperate?: boolean; canSelectBaseline?: boolean } = $props();
 
@@ -79,7 +85,7 @@
 	let baselinePreviewOpen = $state(false);
 	let initialBaselineTicket = $state<InitialBaselineDemoTicket | null>(null);
 	let selectedCreateType = $state<CreateCalibrationEventInput['eventType']>('MONTHLY_INSPECTION');
-	let targetDodPercent = $state<number | undefined>(undefined);
+	let targetDodPercent = $state<number | undefined>(DEFAULT_SIX_MONTH_DOD_PERCENT);
 	let selectedString = $derived(strings.find((item) => item.stringIndex === selectedStringIndex) ?? null);
 	let currentDirection = $derived<DischargeCurrentDirection>(selectedString?.dischargeCurrentDirection ?? 'POSITIVE');
 	let currentStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === event?.currentStageId) ?? null);
@@ -88,6 +94,23 @@
 	let viewingCurrentStage = $derived(!!viewedStage && viewedStage.calibrationStageId === event?.currentStageId);
 	let currentDischarge = $derived(event?.processes.find((process) =>
 		process.calibrationStageId === currentStage?.calibrationStageId && process.type === 'CONTROLLED_DISCHARGE'));
+	let targetReviewEventId = $derived(event?.eventType === 'SIX_MONTH_INSPECTION' ? event.calibrationEventId : undefined);
+	let targetReviewSampleId = $derived(targetReviewEventId && dischargeReviewSampleId());
+	let targetReviewSample = $state<CalibrationSample | null>(null);
+	let targetReviewFailed = $state(false);
+	let targetReviewRetry = $state(0);
+	let recoveryReviewId = $derived.by(() => {
+		if (event?.eventType !== 'SIX_MONTH_INSPECTION' || currentStage?.type !== 'POST_RECHARGE_FLOAT') return undefined;
+		const process = event.processes.find((item) => item.calibrationStageId === currentStage?.calibrationStageId
+			&& item.type === 'RECOVERY_FLOAT_STABILIZATION' && item.state === 'COMPLETED');
+		const sample = process?.runtime?.latestMeasurement?.calibrationSampleId;
+		return typeof sample === 'number' ? sample : undefined;
+	});
+	let recoveryReviewEventId = $derived(event?.calibrationEventId);
+	let recoveryReviewSample = $state<CalibrationSample | null>(null);
+	let recoveryReviewFailed = $state(false);
+	let recoveryReviewRetry = $state(0);
+
 	let safetyStoppedCurrentStage = $derived(currentDischarge?.dischargeRuntime?.safetyState === 'STOP_CONFIRMED'
 		? currentStage : null);
 	let stageIsMutable = $derived(viewingCurrentStage && !event?.closedAt && !!viewedStage
@@ -128,6 +151,44 @@
 		void initialise();
 		const timer = window.setInterval(() => { void refreshFromServer(); }, 2000);
 		return () => window.clearInterval(timer);
+	});
+
+	$effect(() => {
+		const eventId = targetReviewEventId;
+		const sampleId = targetReviewSampleId;
+		void targetReviewRetry;
+		targetReviewSample = null;
+		targetReviewFailed = false;
+		if (!eventId || !sampleId) return;
+		let active = true;
+		void loadCalibrationSamples(eventId).then((samples) => {
+			if (!active) return;
+			targetReviewSample = samples.find((sample) => sample.sampleId === sampleId
+				&& sample.persistenceReason === 'TARGET_DOD') ?? null;
+			targetReviewFailed = targetReviewSample == null;
+		}).catch(() => {
+			if (active) targetReviewFailed = true;
+		});
+		return () => { active = false; };
+	});
+
+	$effect(() => {
+		const eventId = recoveryReviewEventId;
+		const sampleId = recoveryReviewId;
+		void recoveryReviewRetry;
+		recoveryReviewSample = null;
+		recoveryReviewFailed = false;
+		if (!eventId || !sampleId) return;
+		let active = true;
+		void loadCalibrationSamples(eventId).then((samples) => {
+			if (!active) return;
+			recoveryReviewSample = samples.find((sample) => sample.sampleId === sampleId
+				&& sample.persistenceReason === 'FINAL_SNAPSHOT' && sample.quality === 'VALID') ?? null;
+			recoveryReviewFailed = recoveryReviewSample == null;
+		}).catch(() => {
+			if (active) recoveryReviewFailed = true;
+		});
+		return () => { active = false; };
 	});
 
 	async function initialise() {
@@ -347,7 +408,7 @@
 			const created = await createCalibrationEvent(input);
 			applyEvent(created, true);
 			workflowOpen = false;
-			if (input.eventType === 'SIX_MONTH_INSPECTION') targetDodPercent = undefined;
+			if (input.eventType === 'SIX_MONTH_INSPECTION') targetDodPercent = DEFAULT_SIX_MONTH_DOD_PERCENT;
 			notice = `Draft event ${created.calibrationEventId} was created.`;
 		} catch (cause) {
 			error = message(cause);
@@ -534,7 +595,7 @@
 		if (!stage) return [];
 		return ({
 			PREREQUISITES: ['BATTERY_CHARGER_CONNECTIONS_CHECKED', 'LOAD_MCB_OPEN_CONFIRMED',
-				'SAFETY_VISUAL_INSPECTION_CONFIRMED', 'OPEN_CIRCUIT_VOLTAGE_REVIEWED'],
+				'SAFETY_VISUAL_INSPECTION_CONFIRMED'],
 			PRE_DISCHARGE_FLOAT: ['CHARGER_MCB_OPEN_FOR_COOLDOWN', 'AMBIENT_TEMPERATURE_REVIEWED', 'COOLDOWN_SAFETY_VALVES_REVIEWED'],
 			WAITING_FOR_LOAD: ['TEST_LOAD_CONNECTED'],
 			DISCHARGE: ['DISCHARGE_CUTOFF_REVIEWED'],
@@ -542,10 +603,29 @@
 			RECHARGE: ['RECOVERY_CHARGE_SETPOINTS_REVIEWED', 'RECOVERY_CHARGER_MCB_CLOSED_CONFIRMED'],
 			POST_RECHARGE_FLOAT: ['RECOVERY_FLOAT_STABILITY_REVIEWED', 'CELL_RESISTANCE_SAMPLE_REVIEWED',
 				'CHARGER_OUTPUT_CURRENT', 'MIDPOINT_VOLTAGE', 'RIPPLE_BEFORE_LOAD'],
+			BASELINE_CAPTURE: vocEvidenceSequence,
 			MONTHLY_INSPECTION: ['HVAC_INSPECTION', 'CONNECTOR_INSPECTION', 'CORROSION_INSPECTION', 'CASE_INSPECTION', 'GROUND_IMBALANCE_INSPECTION'],
 			SIX_MONTH_INSPECTION: ['RIPPLE_BEFORE_LOAD', 'RIPPLE_AFTER_LOAD', 'LINKED_PERIODIC_CAPACITY_RECORD'],
 			COMPLETION: ['BASELINE_SUMMARY_REVIEWED', 'RETURN_TO_SERVICE_CONFIRMATION']
 		} as Record<string, string[]>)[stage.type] ?? [];
+	}
+
+	const vocEvidenceSequence = ['LOAD_CONNECTED_CONFIRMATION', 'RIPPLE_AFTER_LOAD',
+		'CHARGER_MCB_OPEN_CONFIRMATION', 'VOC_BASELINE_CONFIRMATION'];
+
+	function vocMeasurement(stage: CalibrationStage | null) {
+		return event?.processes.find((process) => process.calibrationStageId === stage?.calibrationStageId
+			&& process.type === 'VOC_BASELINE_CAPTURE' && process.state === 'COMPLETED')?.runtime?.latestMeasurement;
+	}
+
+	function evidenceSampleId(evidenceType: string) {
+		if (evidenceType === 'DISCHARGE_CUTOFF_REVIEWED') return dischargeReviewSampleId();
+		if (evidenceType === 'CELL_RESISTANCE_SAMPLE_REVIEWED'
+			&& recoveryReviewSample?.sampleId === recoveryReviewId) return recoveryReviewId;
+		if (evidenceType === 'VOC_BASELINE_CONFIRMATION') {
+			const id = vocMeasurement(currentStage)?.calibrationSampleId;
+			return typeof id === 'number' ? id : undefined;
+		}
 	}
 
 	function recordedEvidence(stage: CalibrationStage | null) {
@@ -594,7 +674,13 @@
 	function canRecordEvidence(evidenceType: string) {
 		if (!canOperate || !stageIsMutable || currentStage?.state !== 'ACTIVE'
 			|| mutating || recordedEvidence(viewedStage).includes(evidenceType)) return false;
-		if (evidenceType === 'DISCHARGE_CUTOFF_REVIEWED') return dischargeReviewSampleId() != null;
+		if (['DISCHARGE_CUTOFF_REVIEWED', 'VOC_BASELINE_CONFIRMATION', 'CELL_RESISTANCE_SAMPLE_REVIEWED'].includes(evidenceType)
+			&& evidenceSampleId(evidenceType) == null) return false;
+		if (evidenceType === 'DISCHARGE_CUTOFF_REVIEWED' && event?.eventType === 'SIX_MONTH_INSPECTION'
+			&& targetReviewSample?.sampleId !== targetReviewSampleId) return false;
+		const vocIndex = viewedStage?.type === 'BASELINE_CAPTURE' ? vocEvidenceSequence.indexOf(evidenceType) : -1;
+		if (vocIndex > 0 && !vocEvidenceSequence.slice(0, vocIndex).every(
+			(type) => recordedEvidence(viewedStage).includes(type))) return false;
 		const value = evidenceValues[evidenceType]?.trim();
 		return !evidenceUnits[evidenceType] || Boolean(value && Number.isFinite(Number(value)) && Number(value) >= 0);
 	}
@@ -607,6 +693,7 @@
 		try {
 			const input = evidenceValues[evidenceType]?.trim();
 			const unit = evidenceUnits[evidenceType];
+			const sampleId = evidenceSampleId(evidenceType);
 			applyEvent(await appendCalibrationEvidence({
 				calibrationEventId: event.calibrationEventId,
 				calibrationStageId: currentStage.calibrationStageId,
@@ -614,7 +701,7 @@
 				evidenceType,
 				status: evidenceStatuses[evidenceType] ?? 'PASS',
 				...(unit ? { numericValue: Number(input), unit } : { textValue: input || 'Confirmed' }),
-				...(evidenceType === 'DISCHARGE_CUTOFF_REVIEWED' ? { calibrationSampleId: dischargeReviewSampleId() } : {})
+				...(sampleId !== undefined ? { calibrationSampleId: sampleId } : {})
 			}));
 			evidenceValues = { ...evidenceValues, [evidenceType]: '' };
 			notice = `${evidenceType} was saved at event version ${event.eventVersion}.`;
@@ -872,7 +959,7 @@
 
 	const confirmableProcesses = new Set([
 		'BOOST_CHARGE_TO_VBOOST', 'FLOAT_SETTLEMENT_TO_VFLOAT', 'COOL_DOWN_TO_AMBIENT',
-		'RECOVERY_CHARGE_TO_VBOOST', 'RECOVERY_FLOAT_STABILIZATION'
+		'RECOVERY_CHARGE_TO_VBOOST', 'RECOVERY_FLOAT_STABILIZATION', 'VOC_BASELINE_CAPTURE'
 	]);
 	let manualCompletionProcess = $derived(
 		currentStage?.state === 'ACTIVE' && event?.status === 'ACTIVE'
@@ -881,14 +968,60 @@
 			: undefined
 	);
 
-	async function confirmProcessCompletion() {
-		if (!manualCompletionProcess || mutating) return;
-		const type = manualCompletionProcess.type;
-		if (!confirm('Finish this process and save the latest valid battery measurements as evidence?')) return;
-		await mutateCalibrationProcess(type, true, 'OPERATOR_CONFIRMED');
+	type ManualReview = {
+		eventId: number;
+		stageId: number;
+		processId: number;
+		version: number;
+		processType: string;
+		preview: CalibrationManualCompletionPreview;
+	};
+	let manualCompletionDialog = $state<HTMLDialogElement>();
+	let manualReview = $state<ManualReview | null>(null);
+	let manualPreviewLoading = $state(false);
+	let manualPreviewError = $state('');
+	let manualPreviewRequest = 0;
+
+	async function openManualCompletion() {
+		if (!event || !currentStage || !manualCompletionProcess || mutating) return;
+		const request = ++manualPreviewRequest;
+		const eventId = event.calibrationEventId;
+		const stageId = currentStage.calibrationStageId;
+		const processId = manualCompletionProcess.calibrationProcessId;
+		const processType = manualCompletionProcess.type;
+		const version = event.eventVersion;
+		manualReview = null;
+		manualPreviewError = '';
+		manualPreviewLoading = true;
+		if (manualCompletionDialog && !manualCompletionDialog.open) manualCompletionDialog.showModal();
+		try {
+			const preview = await previewManualCalibrationCompletion(eventId, stageId, processId, version);
+			if (request !== manualPreviewRequest) return;
+			manualReview = { eventId, stageId, processId, version, processType, preview };
+		} catch (cause) {
+			if (request === manualPreviewRequest) manualPreviewError = message(cause);
+		} finally {
+			if (request === manualPreviewRequest) manualPreviewLoading = false;
+		}
 	}
 
-	async function mutateCalibrationProcess(type: string, complete: boolean, reason?: string) {
+	async function acceptManualCompletion() {
+		const review = manualReview;
+		if (!review?.preview.canComplete || mutating) return;
+		if (event?.calibrationEventId !== review.eventId || event.eventVersion !== review.version
+			|| currentStage?.calibrationStageId !== review.stageId
+			|| manualCompletionProcess?.calibrationProcessId !== review.processId) {
+			manualReview = null;
+			manualPreviewError = 'The active process changed. Review the current measurement again.';
+			return;
+		}
+		manualCompletionDialog?.close();
+		const { snapshotGeneration, snapshotSequence } = review.preview;
+		await mutateCalibrationProcess(review.processType, true, 'OPERATOR_CONFIRMED', { snapshotGeneration, snapshotSequence });
+	}
+
+	async function mutateCalibrationProcess(type: string, complete: boolean, reason?: string,
+		reviewedSnapshot?: Pick<CalibrationManualCompletionPreview, 'snapshotGeneration' | 'snapshotSequence'>) {
 		if (!canOperate || !event || !currentStage || mutating) return;
 		const process = event.processes.find((item) => item.type === type && item.calibrationStageId === currentStage.calibrationStageId);
 		if (!process || (!complete && process.state !== 'NOT_STARTED') || (complete && process.state !== 'ACTIVE')) return;
@@ -896,7 +1029,7 @@
 		mutating = true; error = '';
 		try {
 			applyEvent(complete
-				? await completeCalibrationProcess(event.calibrationEventId, currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion, reason)
+				? await completeCalibrationProcess(event.calibrationEventId, currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion, reason, reviewedSnapshot)
 				: await startCalibrationProcess(event.calibrationEventId, currentStage.calibrationStageId, process.calibrationProcessId, event.eventVersion));
 		} catch (cause) { await recoverAfterMutationFailure(cause, previous); }
 		finally { mutating = false; }
@@ -1098,12 +1231,34 @@
 
 	{#if workflowOpen && canOperate && manualCompletionProcess}
 		<div class="section-head">
-			<button type="button" class="secondary" disabled={mutating} onclick={confirmProcessCompletion}>
-				Finish {manualCompletionProcess.type.replaceAll('_', ' ').toLowerCase()} manually
+			<button type="button" class="secondary" disabled={mutating} onclick={openManualCompletion}>
+				{manualCompletionProcess.type === 'VOC_BASELINE_CAPTURE' ? 'Capture open-circuit voltage'
+					: `Finish ${manualCompletionProcess.type.replaceAll('_', ' ').toLowerCase()} manually`}
 			</button>
 		</div>
 	{/if}
 
+
+	<dialog class="manual-completion-dialog" aria-labelledby="manual-completion-heading" bind:this={manualCompletionDialog}
+		onclose={() => { manualPreviewRequest++; manualReview = null; manualPreviewLoading = false; }}>
+		<h3 id="manual-completion-heading">Review measurement for manual completion</h3>
+		{#if manualPreviewLoading}
+			<p role="status">Loading current measurement…</p>
+		{:else if manualPreviewError}
+			<p role="alert">{manualPreviewError}</p>
+		{:else if manualReview}
+			<ManualCompletionMeasurement measurement={manualReview.preview} />
+			{#if manualReview.preview.blockers.length}
+				<p role="alert">{manualReview.preview.blockers.map((item) => item.replaceAll('_', ' ')).join(' · ')}</p>
+			{/if}
+		{/if}
+		<footer>
+			<button type="button" class="secondary" onclick={() => manualCompletionDialog?.close()}>Cancel</button>
+			<button type="button" class="secondary" disabled={manualPreviewLoading || mutating} onclick={openManualCompletion}>Refresh measurement</button>
+			<button type="button" class="primary" disabled={!manualReview?.preview.canComplete || mutating}
+				onclick={acceptManualCompletion}>Confirm with this measurement</button>
+		</footer>
+	</dialog>
 
 	{#if !workflowOpen && !reportOpen && !baselinePreviewOpen}
 		<CalibrationEventManagement {canOperate} {strings} {selectedStringIndex} {events} {selectedEventId} {currentDirection} {selectedCreateType} {targetDodPercent} {initialBaselineTicket} {loading} {mutating}
@@ -1225,7 +1380,7 @@
 							<article><span>Midpoint voltage</span><strong>{metric(monthly.midpointVoltageV)} V</strong><small>Cells 1..{Math.floor((selectedString?.cellQty ?? liveTelemetry?.cellQty ?? 0) / 2)}</small></article>
 							<article><span>Total string voltage</span><strong>{metric(monthly.stringVoltageV)} V</strong><small>Backend snapshot total</small></article>
 							<article class:failed={monthly.floatCurrentPass === false}><span>Float current</span><strong>{metric(monthly.floatCurrentA)} A</strong><small>{resultLabel(monthly.floatCurrentPass ?? undefined)} · absolute magnitude &lt; 0.200 A</small></article>
-							<article class:failed={monthly.comparisonResult === 'FAIL'}><span>Previous Monthly comparison</span><strong>{monthly.comparisonResult === 'UNAVAILABLE' ? 'Not available' : monthly.comparisonResult === 'NOT_COMPARABLE_ZERO' ? 'Not comparable' : `${metric(monthly.relativeDeviationPercent, 1)}%`}</strong><small>{monthly.previousMonthlyEventId ? `Event #${monthly.previousMonthlyEventId} · limit ≤ 30%` : 'No completed previous Monthly measurement'}</small></article>
+							<article class:failed={monthly.comparisonResult === 'FAIL'}><span>Previous Monthly comparison</span><strong>{monthly.comparisonResult === 'UNAVAILABLE' ? 'Not available' : monthly.comparisonResult === 'NOT_COMPARABLE_ZERO' ? 'Not comparable' : `${metric(monthly.relativeDeviationPercent, 1)}%`}</strong><small>{monthly.previousMonthlyFloatCurrentA != null ? 'Limit ≤ 30%' : 'No completed previous Monthly measurement'}</small></article>
 							<article class:failed={monthly.ambientTemperaturePass === false}><span>Ambient temperature</span><strong>{metric(monthly.ambientTemperatureC, 1)} °C</strong><small>{resultLabel(monthly.ambientTemperaturePass ?? undefined)} · limit ≤ 33 °C</small></article>
 						</div>
 						<div class="cell-voltage-head"><div><strong>Every cell voltage</strong><span>{liveTelemetry?.cells.filter((cell) => cell.voltage !== null).length ?? 0}/{selectedString?.cellQty ?? liveTelemetry?.cellQty ?? 0} available</span></div><button class="cell-toggle" type="button" aria-expanded={cellVoltagesExpanded} aria-controls="monthly-cell-voltages" aria-label={cellVoltagesExpanded ? 'Collapse cell voltage list' : 'Expand cell voltage list'} onclick={() => cellVoltagesExpanded = !cellVoltagesExpanded}>{cellVoltagesExpanded ? 'Collapse' : 'Expand'}</button></div>
@@ -1248,6 +1403,34 @@
 							</div>
 							{#if evidenceType.includes('INSPECTION')}
 								<select aria-label={`${evidenceType} status`} disabled={!stageIsMutable || mutating} value={evidenceStatuses[evidenceType] ?? 'PASS'} onchange={(e) => evidenceStatuses = { ...evidenceStatuses, [evidenceType]: e.currentTarget.value as 'PASS' | 'FAIL' }}><option value="PASS">Pass</option><option value="FAIL">Fail</option></select>
+							{:else if evidenceType === 'VOC_BASELINE_CONFIRMATION'}
+								{@const voltage = vocMeasurement(viewedStage)?.stringVoltageV}
+								<span>{typeof voltage === 'number' ? `${metric(voltage)} V · Captured no-load sample` : 'Capture a valid no-load sample first'}</span>
+							{:else if evidenceType === 'CELL_RESISTANCE_SAMPLE_REVIEWED'}
+								{#if recoveryReviewSample && recoveryReviewSample.sampleId === recoveryReviewId}
+									<details class="recovery-resistance-review">
+										<summary>Saved sample #{recoveryReviewSample.sampleId} · {formatCalibrationTime(recoveryReviewSample.measurementTime)}</summary>
+										<table><thead><tr><th>Cell</th><th>Resistance (µΩ)</th></tr></thead><tbody>
+											{#each recoveryReviewSample.cells as cell}
+												<tr><td>#{cell.cellIndex}</td><td>{metric(cell.resistanceUohm, 0)}</td></tr>
+											{/each}
+										</tbody></table>
+									</details>
+								{:else if recoveryReviewFailed}
+									<button class="secondary" onclick={() => recoveryReviewRetry++}>Retry loading saved sample</button>
+								{:else}
+									<span>{recoveryReviewId ? 'Loading saved sample…' : 'Save the Recovery Float result first'}</span>
+								{/if}
+							{:else if evidenceType === 'DISCHARGE_CUTOFF_REVIEWED' && event.eventType === 'SIX_MONTH_INSPECTION'}
+								{#if targetReviewSample && targetReviewSample.sampleId === targetReviewSampleId}
+									<div><strong>Saved sample #{targetReviewSample.sampleId}</strong>
+										<small>{formatCalibrationTime(targetReviewSample.measurementTime)} · {metric(targetReviewSample.dodPct)}% DoD · {metric(targetReviewSample.rawUsedAh)} Ah · {metric(targetReviewSample.stringVoltageV)} V</small>
+									</div>
+								{:else if targetReviewFailed}
+									<button class="secondary" onclick={() => targetReviewRetry++}>Retry loading saved sample</button>
+								{:else}
+									<span>{targetReviewSampleId ? 'Loading saved sample…' : 'Save the discharge result first'}</span>
+								{/if}
 							{:else}
 								<input aria-label={`${evidenceType} value`} disabled={!canOperate || !stageIsMutable || mutating} type={unit ? 'number' : 'text'} min={unit ? 0 : undefined} step="any" placeholder={unit ? `Reading (${unit})` : 'Optional record'} value={evidenceValues[evidenceType] ?? ''} oninput={(e) => evidenceValues = { ...evidenceValues, [evidenceType]: e.currentTarget.value }} />
 							{/if}
@@ -1304,6 +1487,12 @@
 </section>
 
 <style>
+	.manual-completion-dialog { width: min(46rem, calc(100% - 2rem)); max-height: 85vh; padding: 1.3rem; border: 1px solid #dce6f3; border-radius: 12px; }
+	.manual-completion-dialog::backdrop { background: rgb(24 38 66 / 40%); }
+	.manual-completion-dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.55rem; margin-top: 1rem; }
+	.recovery-resistance-review { max-height: 14rem; overflow: auto; }
+	.recovery-resistance-review summary { cursor: pointer; }
+
 	.redo-stage{display:grid;gap:9px;margin-top:16px;padding:13px;border:1px solid #efcfaa;border-radius:8px;color:#79521d;background:#fff9ef}.redo-stage>span{font-size:12px}.redo-stage>div{display:flex;justify-content:flex-end;gap:8px}.redo-stage>button{justify-self:start}
 	.cell-voltage-head>div{display:grid;gap:3px}.cell-toggle{min-height:32px;padding:0 10px;border:1px solid #ccd7e6;border-radius:7px;color:#36557f;background:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.cell-toggle:focus-visible{outline:2px solid #1749ad;outline-offset:2px}
 	.monthly-live{margin-top:18px;overflow:hidden;border:1px solid #dfe7f2;border-radius:10px}.live-heading,.cell-voltage-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 15px;background:#f8fbff}.live-heading h4{margin:0;color:#30415d;font-size:15px}.live-heading p{margin:4px 0 0;color:#78879c;font-size:12px}.live-heading>span{padding:5px 8px;border-radius:12px;color:#28734b;background:#e8f7ee;font-size:10px;font-weight:700}.live-heading>span.failed{color:#9b3030;background:#fff0ef}.monthly-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:#e8edf4}.monthly-metrics article{display:grid;gap:5px;min-height:94px;padding:13px;background:#fff}.monthly-metrics article.failed{background:#fff5f4}.monthly-metrics span,.monthly-metrics small{color:#7b899d;font-size:11px}.monthly-metrics strong{color:#30415d;font-size:16px}.monthly-metrics article.failed strong,.monthly-metrics article.failed small{color:#a13a32}.live-warning{padding:10px 14px;border-top:1px solid #ecdcae;border-bottom:1px solid #ecdcae;color:#795a22;background:#fff9e9;font-size:12px}.cell-voltage-head{border-top:1px solid #e8edf4;color:#40536f;font-size:13px}.cell-voltage-head span{color:#7d8a9d}@media(max-width:1100px){.monthly-metrics{grid-template-columns:repeat(3,1fr)}}@media(max-width:620px){.monthly-metrics{grid-template-columns:1fr}.live-heading{align-items:flex-start}.monthly-live{margin-right:-6px;margin-left:-6px}}
