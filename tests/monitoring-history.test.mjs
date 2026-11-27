@@ -47,6 +47,114 @@ test('Invalid history responses cannot masquerade as an empty successful history
         await assert.rejects(api.listMeasurementHistory(), BackendError);
     }
 });
+test('Graph history consumes every bounded filtered page and deduplicates overlapping records', async () => {
+    const older = { ...sample, id: 41, stringKey: 'str1', measuredAt: '2026-10-28T03:00:00Z', batteryVoltageV: null };
+    const { api, requests } = client(index => index === 1
+        ? { records: [sample], nextCursor: 'older' }
+        : { records: [sample, older], nextCursor: null });
+    const filters = { stringKey: 'str2', from: '2026-10-01T00:00:00Z', reason: 'DISCHARGE_10AH', quality: 'PARTIAL' };
+    const records = await api.listMeasurementHistorySeries(filters);
+    assert.deepEqual(Array.from(records, item => item.id), [42, 41]);
+    assert.equal(records[0].batteryVoltageV, 0);
+    assert.equal(records[1].batteryVoltageV, null);
+    assert.equal(records[1].stringKey, 'str1');
+    assert.equal(requests.length, 2);
+    for (const { method, params } of requests) {
+        assert.equal(method, 'bms.monitoring.measurementHistory.list');
+        assert.equal(params.limit, 500);
+        for (const [key, value] of Object.entries(filters)) assert.equal(params[key], value);
+    }
+    assert.equal(requests[1].params.cursor, 'older');
+});
+test('Graph history rejects repeated cursors and later-page failures instead of returning a partial series', async () => {
+    const repeating = client({ records: [sample], nextCursor: 'same' });
+    await assert.rejects(repeating.api.listMeasurementHistorySeries({}), /did not advance/);
+    assert.equal(repeating.requests.length, 2);
+    const failed = client(index => {
+        if (index === 1) return { records: [sample], nextCursor: 'older' };
+        throw new BackendError('History unavailable');
+    });
+    await assert.rejects(failed.api.listMeasurementHistorySeries({}), /History unavailable/);
+});
+test('Graph history stops cancelled requests before fetching and rejects an old in-flight response', async () => {
+    const cancelled = new AbortController();
+    cancelled.abort();
+    const beforeFetch = client({ records: [sample], nextCursor: null });
+    await assert.rejects(beforeFetch.api.listMeasurementHistorySeries({}, cancelled.signal), /cancelled/);
+    assert.equal(beforeFetch.requests.length, 0);
+
+    const inFlight = new AbortController();
+    let respond;
+    const stale = client(() => new Promise(resolve => { respond = resolve; }));
+    const pending = stale.api.listMeasurementHistorySeries({}, inFlight.signal);
+    inFlight.abort();
+    respond({ records: [sample], nextCursor: 'older' });
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(stale.requests.length, 1);
+});
+test('Graph history accepts an empty filtered range without inventing points', async () => {
+    const { api, requests } = client({ records: [], nextCursor: null });
+    const records = await api.listMeasurementHistorySeries({ quality: 'INVALID' });
+    assert.equal(records.length, 0);
+    assert.equal(requests.length, 1);
+});
+test('Monthly and yearly summaries display backend values and counts with the requested statistic', async () => {
+    const fields = client({}).api.MEASUREMENT_FIELDS;
+    const row = {
+        periodStart: '2026-10-31T17:00:00Z', periodLabel: '11/2026', stringKey: 'str1',
+        values: Object.fromEntries(Array.from(fields, field => [field.key, null])),
+        counts: Object.fromEntries(Array.from(fields, field => [field.key, 0]))
+    };
+    row.values.batteryVoltageV = 251.234;
+    row.counts.batteryVoltageV = 37;
+    row.values.batteryCurrentA = 0;
+    row.counts.batteryCurrentA = 5;
+    for (const [period, aggregation] of [['MONTH', 'AVERAGE'], ['YEAR', 'MAX']]) {
+        const { api, requests } = client({ rows: [row], nextCursor: null });
+        const result = await api.listMeasurementHistoryAggregates({ period, aggregation, stringKey: 'str1', quality: 'FRESH' });
+        assert.equal(requests[0].method, 'bms.monitoring.measurementHistory.aggregate');
+        assert.equal(requests[0].params.period, period);
+        assert.equal(requests[0].params.aggregation, aggregation);
+        assert.equal(requests[0].params.quality, 'FRESH');
+        assert.equal(result.rows[0].values.batteryVoltageV, 251.234);
+        assert.equal(result.rows[0].counts.batteryVoltageV, 37);
+        assert.equal(result.rows[0].values.batteryCurrentA, 0);
+        assert.equal(result.rows[0].values.ambientTemperatureC, null);
+        assert.equal(result.rows[0].counts.ambientTemperatureC, 0);
+    }
+});
+test('Aggregate series consumes every page, keeps separate strings and rejects stale or nonadvancing responses', async () => {
+    const fields = client({}).api.MEASUREMENT_FIELDS;
+    const row = {
+        periodStart: '2026-10-31T17:00:00Z', periodLabel: '11/2026', stringKey: 'str1',
+        values: Object.fromEntries(Array.from(fields, field => [field.key, 0])),
+        counts: Object.fromEntries(Array.from(fields, field => [field.key, 1]))
+    };
+    const filters = { period: 'MONTH', aggregation: 'MAX', from: '2026-10-31T17:00:00Z' };
+    const paged = client(index => index === 1
+        ? { rows: [row], nextCursor: 'older' }
+        : { rows: [row, { ...row, stringKey: 'str2' }], nextCursor: null });
+    const rows = await paged.api.listMeasurementHistoryAggregateSeries(filters);
+    assert.deepEqual(Array.from(rows, value => value.stringKey), ['str1', 'str2']);
+    assert.equal(paged.requests[1].params.cursor, 'older');
+    assert.equal(paged.requests[0].params.limit, 500);
+    assert.equal(paged.requests[1].params.aggregation, 'MAX');
+    const repeating = client({ rows: [row], nextCursor: 'same' });
+    await assert.rejects(repeating.api.listMeasurementHistoryAggregateSeries(filters), /did not advance/);
+    const controller = new AbortController();
+    let respond;
+    const stale = client(() => new Promise(resolve => { respond = resolve; }));
+    const pending = stale.api.listMeasurementHistoryAggregateSeries(filters, controller.signal);
+    controller.abort();
+    respond({ rows: [row], nextCursor: 'older' });
+    await assert.rejects(pending, /cancelled/);
+    assert.equal(stale.requests.length, 1);
+});
+test('Invalid aggregate counts and malformed responses cannot become valid summaries', async () => {
+    for (const response of [{}, { rows: [null] }, { rows: [{ periodStart: '2026-11-01', values: {}, counts: {} }] }]) {
+        await assert.rejects(client(response).api.listMeasurementHistoryAggregates({ period: 'MONTH', aggregation: 'AVERAGE' }), BackendError);
+    }
+});
 test('Calibration quality remains filterable without inventing a fresh measurement', async () => {
     const { api, requests } = client({ records: [{ ...sample, qualityCode: 'VALID' }], nextCursor: null });
     const result = await api.listMeasurementHistory({ quality: 'VALID' });
@@ -100,6 +208,64 @@ test('Date filters explicitly use UTC+07:00 and reject reversed ranges', () => {
     assert.equal(result.to, '2026-10-29T04:00:00.000Z');
     assert.throws(() => api.historyRange('2026-10-29T11:00', '2026-10-29T10:00'), /end time/);
 });
+test('Date and hour modes cover inclusive UTC+07:00 periods down to the final PostgreSQL microsecond', () => {
+    const { api } = client({});
+    const day = api.historyRange('2026-11-18', '2026-11-18', 'date');
+    assert.equal(day.from, '2026-11-17T17:00:00.000Z');
+    assert.equal(day.to, '2026-11-18T16:59:59.999999Z');
+    const hour = api.historyRange('2026-11-18T09', '2026-11-18T09', 'hour');
+    assert.equal(hour.from, '2026-11-18T02:00:00.000Z');
+    assert.equal(hour.to, '2026-11-18T02:59:59.999999Z');
+    const acrossMidnight = api.historyRange('2026-11-18T23', '2026-11-19T00', 'hour');
+    assert.equal(acrossMidnight.from, '2026-11-18T16:00:00.000Z');
+    assert.equal(acrossMidnight.to, '2026-11-18T17:59:59.999999Z');
+});
+test('Month and year modes include complete selected periods and leap-year February', () => {
+    const { api } = client({});
+    const month = api.historyRange('2024-02', '2024-02', 'month');
+    assert.equal(month.from, '2024-01-31T17:00:00.000Z');
+    assert.equal(month.to, '2024-02-29T16:59:59.999999Z');
+    const years = api.historyRange('2025', '2026', 'year');
+    assert.equal(years.from, '2024-12-31T17:00:00.000Z');
+    assert.equal(years.to, '2026-12-31T16:59:59.999999Z');
+    const oneYear = api.historyRange('2026', '2026', 'year');
+    assert.equal(oneYear.from, '2025-12-31T17:00:00.000Z');
+    assert.equal(oneYear.to, '2026-12-31T16:59:59.999999Z');
+});
+test('Period range conversion is independent of the browser timezone and preserves open bounds', () => {
+    const previousTimezone = process.env.TZ;
+    try {
+        for (const timezone of ['UTC', 'America/New_York', 'Asia/Tokyo']) {
+            process.env.TZ = timezone;
+            const { api } = client({});
+            assert.equal(api.historyRange('2026-11-18', '', 'date').from, '2026-11-17T17:00:00.000Z');
+            assert.equal(api.historyRange('2026-11-18', '', 'date').to, undefined);
+            assert.equal(api.historyRange('', '2026-11-18T09', 'hour').from, undefined);
+            assert.equal(api.historyRange('', '2026-11-18T09', 'hour').to, '2026-11-18T02:59:59.999999Z');
+            for (const precision of ['date', 'hour', 'month', 'year']) {
+                const range = api.historyRange('', '', precision);
+                assert.equal(range.from, undefined);
+                assert.equal(range.to, undefined);
+            }
+        }
+    } finally {
+        if (previousTimezone === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTimezone;
+    }
+});
+test('Period filters reject invalid calendar values and reversed bounds while retaining the minute contract', () => {
+    const { api } = client({});
+    for (const [from, to, precision] of [
+        ['2026-02-30', '', 'date'], ['2026-11-18T24', '', 'hour'],
+        ['2026-13', '', 'month'], ['0000', '', 'year'], ['2026.5', '', 'year'],
+        ['2026-11-19', '2026-11-18', 'date'], ['2026-11-18T10', '2026-11-18T09', 'hour'],
+        ['2026-12', '2026-11', 'month'], ['2027', '2026', 'year']
+    ]) assert.throws(() => api.historyRange(from, to, precision));
+    const minutes = api.historyRange('2026-11-18T09:15', '2026-11-18T10:25');
+    assert.equal(minutes.from, '2026-11-18T02:15:00.000Z');
+    assert.equal(minutes.to, '2026-11-18T03:25:00.000Z');
+    assert.throws(() => api.historyRange('2026-11-18T09:15', '2026-11-18T09:15'), /end time/);
+});
 test('CSV export uses the typed authenticated RPC and the complete applied filters', async () => {
     const { api, requests } = client({ filename: 'section14.csv', contentType: 'text/csv', content: 'id,current\n42,-5.5\n' });
     const result = await api.exportMeasurementHistory({ stringKey: 'str2', from: '2026-10-29T03:00:00Z', quality: 'PARTIAL' });
@@ -129,6 +295,21 @@ test('Full CSV export consumes bounded pages once and refuses a nonadvancing cur
     await assert.rejects(repeating.api.downloadMeasurementHistory({}), /did not advance/);
     assert.equal(clicks, 1);
 });
+test('Summary CSV forwards the backend period and statistic on every export page', async () => {
+    const { api, requests } = client(index => ({ filename: 'summary.csv', contentType: 'text/csv',
+        content: 'period,value\r\n11/2026,250\r\n', nextCursor: index === 1 ? 'older' : null }), {
+        Blob: class {}, URL: { createObjectURL: () => 'blob:summary', revokeObjectURL() {} },
+        document: { createElement: () => ({ click() {} }) }, setTimeout: callback => callback()
+    });
+    await api.downloadMeasurementHistory({ period: 'MONTH', aggregation: 'AVERAGE', quality: 'FRESH' });
+    assert.equal(requests.length, 2);
+    for (const { method, params } of requests) {
+        assert.equal(method, 'bms.monitoring.measurementHistory.export');
+        assert.equal(params.period, 'MONTH');
+        assert.equal(params.aggregation, 'AVERAGE');
+        assert.equal(params.quality, 'FRESH');
+    }
+});
 test('Curve cache follows business ownership and active selection even when a result is selected again', () => {
     const source = readFileSync(new URL('../src/lib/services/calibration-curve.ts', import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
@@ -155,4 +336,13 @@ test('History detail reads the settings supplied for the saved observation', asy
     assert.equal(requests[0].method, 'bms.monitoring.measurementHistory.get');
     const legacy = await client({ record: sample, cells: [] }).api.getMeasurementHistory(42);
     assert.equal(Object.keys(legacy.usedConfig).length, 0);
+});
+
+test('Calendar dropdowns contain ten years and roll over at midnight UTC+07', () => {
+    const { api } = client({});
+    assert.deepEqual(Array.from(api.historyCalendarYears(new Date('2026-12-31T16:59:59Z'))),
+        [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017]);
+    assert.deepEqual(Array.from(api.historyCalendarYears(new Date('2026-12-31T17:00:00Z'))),
+        [2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018]);
+    assert.throws(() => api.historyCalendarYears(new Date('invalid')), /Invalid current time/);
 });

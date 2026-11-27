@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { notifyBmsKeyboard } from '$lib/services/bms-api';
+	import { notifyBmsKeyboard, forceOpenBmsKeyboard } from '$lib/services/bms-api';
 	import { attachKioskKeyboard } from '$lib/services/kiosk-keyboard';
 
 	let { children } = $props();
-	onMount(() => attachKioskKeyboard(notifyBmsKeyboard));
+	onMount(() => attachKioskKeyboard(notifyBmsKeyboard, forceOpenBmsKeyboard));
 </script>
 
 <svelte:head>

@@ -1,3 +1,4 @@
+import { decodeModuleIndices } from '$lib/services/bms-alarm-modules';
 import { stringVoltageTolerance } from '$lib/services/voltage-range';
 import { browser } from '$app/environment';
 import { signOutApp } from '$lib/services/app-auth';
@@ -109,6 +110,49 @@ export async function logoutBms(){const current=bmsSessionToken();try{if(current
 export type BmsKeyboardAction='normal'|'dialer'|'hide';
 export async function notifyBmsKeyboard(action:BmsKeyboardAction,timeoutMs=1000){const current=bmsSessionToken();if(!current||current===recoverySessionToken){if(action!=='normal')return;await openemsRpc('bms.tools.keyboard',{action},timeoutMs);return;}await openemsRpc('bms.tools.keyboard',{token:current,action},timeoutMs);}
 function token(){const value=bmsSessionToken();if(!value){expireBmsSession(null);throw new Error(BMS_SESSION_EXPIRED_MESSAGE);}return value;}
+/** Fixed recovery request on a fresh, one-shot socket; never cancels shared RPCs. */
+export async function forceOpenBmsKeyboard(timeoutMs = 3500) {
+    if (!browser) throw new BmsTransportError('The device keyboard is only available in the browser.');
+    const current = bmsSessionToken();
+    const params = current && current !== recoverySessionToken ? { token: current } : {};
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const ws = new WebSocket(endpoint());
+            const id = requestId();
+            let settled = false;
+            const finish = (cause?: Error) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                ws.onopen = null; ws.onclose = null; ws.onerror = null; ws.onmessage = null;
+                if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.close();
+                if (cause) reject(cause); else resolve();
+            };
+            const timer = setTimeout(() => finish(new BmsTransportError('The device keyboard did not respond in time.')), timeoutMs);
+            ws.onopen = () => {
+                try { ws.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'bms.tools.keyboard.open', params })); }
+                catch { finish(new BmsTransportError('Unable to send the device keyboard request.')); }
+            };
+            ws.onerror = () => finish(new BmsTransportError('Unable to connect to the device keyboard.'));
+            ws.onclose = () => finish(new BmsTransportError('The device keyboard connection closed before responding.'));
+            ws.onmessage = event => {
+                let response: RpcResponse;
+                try { response = JSON.parse(event.data) as RpcResponse; } catch { return; }
+                if (response.id !== id) return;
+                if (response.error) finish(new BmsBackendError(response.error.message || 'Unable to open the device keyboard.', response.error.code, response.error.data));
+                else if (response.result?.requested !== true) finish(new BmsBackendError('The device keyboard request was not accepted.'));
+                else finish();
+            };
+        });
+    } catch (cause) {
+        if (typeof params.token === 'string' && cause instanceof BmsBackendError &&
+            ['Session is invalid or expired', 'BMS session is invalid or expired', 'BMS session token is required'].includes(cause.message)) {
+            expireBmsSession(params.token);
+        }
+        throw cause;
+    }
+}
+
 export function bmsRpc<T=Record<string,unknown>>(method:string,params:Record<string,unknown>={}){return openemsRpc<T>(method,{...params,token:token()});}
 
 export type SocCheckpointPolicy='DISABLED'|'PERSIST_DATABASE';
@@ -189,8 +233,8 @@ export type BmsActiveCalibration={active:boolean;calibrationEventId:number|null;
 export type BmsMonitoringAlarmDetail={alarm:string;cellIndex:number|null;observedValue:number|null;thresholdValue:number|null;reason:string|null};
 export type BmsAlarmEvaluation='AVAILABLE'|'UNAVAILABLE'|'INVALID';
 export type BmsMonitoringFrame={stringKey:string;snapshotGeneration:string|null;snapshotSequence:number|null;publicationGeneration:string|null;publicationRevision:number|null;alarmEvaluations:Record<string,BmsAlarmEvaluation>;cellResistanceEvaluations?:Record<string,BmsAlarmEvaluation>;capturedAt:string|null;capturedAtEpochMs:number|null;currentMeasuredAtEpochMs:number|null;currentQuality:string;stale:boolean;measurements:BmsMonitoringMeasurements|null;cells:BmsMonitoringCell[];thresholds:BmsMonitoringThresholds|null;activeCalibration:BmsActiveCalibration|null;operatingMode:BmsMonitoringMode|null;currentDirectionMapping:string;alarmMask:number;activeAlarms:string[];alarmDetails:BmsMonitoringAlarmDetail[];qualityWarning:string|null;socEstimator:BmsEstimatorProvenance|null;sohEstimator:BmsEstimatorProvenance|null};
-export type BmsAlarmTransition={id:number;type:string;transitionedAt:string|null;actor:string|null;observedValue:number|null;thresholdValue:number|null;reason:string|null;sourceGeneration:string|null;sourceSequence:number|null;sourceCapturedAt:string|null;policyVersion:number};
-export type BmsAlarmOccurrence={id:number;stringKey:string;alarm:string;subjectKey:string;cellIndex:number|null;status:string;conditionActive:boolean;raisedAt:string|null;conditionClearedAt:string|null;clearedAt:string|null;acknowledgedAt:string|null;acknowledgedBy:string|null;triggerObservedValue:number|null;triggerThresholdValue:number|null;triggerReferenceKind?:string|null;triggerReferenceValue?:number|null;triggerReferenceEventId?:number|null;triggerReferenceSampleId?:number|null;unit?:string|null;triggerReason:string|null;triggerGeneration:string|null;triggerSequence:number|null;triggerCapturedAt:string|null;activeCalibration:BmsActiveCalibration|null;policyVersion:number;triggerPolicyVersion:number|null;raiseSamples:number;clearSamples:number;hysteresisValue:number;hysteresisUnit:string;latching:boolean;transitions:BmsAlarmTransition[]};
+export type BmsAlarmTransition={affectedCellIndices?:number[];id:number;type:string;transitionedAt:string|null;actor:string|null;observedValue:number|null;thresholdValue:number|null;reason:string|null;sourceGeneration:string|null;sourceSequence:number|null;sourceCapturedAt:string|null;policyVersion:number};
+export type BmsAlarmOccurrence={affectedCellIndices?:number[];currentAffectedCellIndices?:number[];triggerAffectedCellIndices?:number[];id:number;stringKey:string;alarm:string;subjectKey:string;cellIndex:number|null;status:string;conditionActive:boolean;raisedAt:string|null;conditionClearedAt:string|null;clearedAt:string|null;acknowledgedAt:string|null;acknowledgedBy:string|null;triggerObservedValue:number|null;triggerThresholdValue:number|null;triggerReferenceKind?:string|null;triggerReferenceValue?:number|null;triggerReferenceEventId?:number|null;triggerReferenceSampleId?:number|null;unit?:string|null;triggerReason:string|null;triggerGeneration:string|null;triggerSequence:number|null;triggerCapturedAt:string|null;activeCalibration:BmsActiveCalibration|null;policyVersion:number;triggerPolicyVersion:number|null;raiseSamples:number;clearSamples:number;hysteresisValue:number;hysteresisUnit:string;latching:boolean;transitions:BmsAlarmTransition[]};
 export type BmsAlarmProcessorCheckpoint={publicationGeneration:string|null;publicationRevision:number|null;processedAt:string|null};
 export type BmsAlarmListResult={alarms:BmsAlarmOccurrence[];processorCheckpoint:BmsAlarmProcessorCheckpoint|null;nextCursor?:string|null};
 
@@ -209,8 +253,8 @@ function monitoringAlarmEvaluations(value:unknown):Record<string,BmsAlarmEvaluat
     }
     return result;
 }
-function alarmTransition(value:unknown):BmsAlarmTransition{const v=object(value);return{id:num(v.id),type:str(v.type,'UNKNOWN'),transitionedAt:nullableString(v.transitionedAt),actor:nullableString(v.actor),observedValue:nullableNumber(v.observedValue),thresholdValue:nullableNumber(v.thresholdValue),reason:nullableString(v.reason),sourceGeneration:nullableString(v.sourceGeneration),sourceSequence:nullableNumber(v.sourceSequence),sourceCapturedAt:nullableString(v.sourceCapturedAt),policyVersion:num(v.policyVersion)};}
-function alarmOccurrence(value:unknown):BmsAlarmOccurrence{const v=object(value);return{id:num(v.id),stringKey:str(v.stringKey),alarm:str(v.alarm,'UNKNOWN'),subjectKey:str(v.subjectKey,'STRING'),cellIndex:nullableNumber(v.cellIndex),status:str(v.status,'UNKNOWN'),conditionActive:v.conditionActive===true,raisedAt:nullableString(v.raisedAt),conditionClearedAt:nullableString(v.conditionClearedAt),clearedAt:nullableString(v.clearedAt),acknowledgedAt:nullableString(v.acknowledgedAt),acknowledgedBy:nullableString(v.acknowledgedBy),triggerObservedValue:nullableNumber(v.triggerObservedValue),triggerThresholdValue:nullableNumber(v.triggerThresholdValue),triggerReferenceKind:nullableString(v.triggerReferenceKind),triggerReferenceValue:nullableNumber(v.triggerReferenceValue),triggerReferenceEventId:nullableNumber(object(v.triggerReference).calibrationEventId),triggerReferenceSampleId:nullableNumber(v.triggerReferenceSampleId),unit:nullableString(v.unit),triggerReason:nullableString(v.triggerReason),triggerGeneration:nullableString(v.triggerGeneration),triggerSequence:nullableNumber(v.triggerSequence),triggerCapturedAt:nullableString(v.triggerCapturedAt),activeCalibration:activeCalibration(v.activeCalibration),policyVersion:num(v.policyVersion),triggerPolicyVersion:nullableNumber(v.triggerPolicyVersion),raiseSamples:num(v.raiseSamples),clearSamples:num(v.clearSamples),hysteresisValue:num(v.hysteresisValue),hysteresisUnit:str(v.hysteresisUnit),latching:v.latching===true,transitions:Array.isArray(v.transitions)?v.transitions.map(alarmTransition):[]};}
+function alarmTransition(value:unknown):BmsAlarmTransition{const v=object(value);return{affectedCellIndices:decodeModuleIndices(v.affectedCellIndices),id:num(v.id),type:str(v.type,'UNKNOWN'),transitionedAt:nullableString(v.transitionedAt),actor:nullableString(v.actor),observedValue:nullableNumber(v.observedValue),thresholdValue:nullableNumber(v.thresholdValue),reason:nullableString(v.reason),sourceGeneration:nullableString(v.sourceGeneration),sourceSequence:nullableNumber(v.sourceSequence),sourceCapturedAt:nullableString(v.sourceCapturedAt),policyVersion:num(v.policyVersion)};}
+function alarmOccurrence(value:unknown):BmsAlarmOccurrence{const v=object(value);return{affectedCellIndices:decodeModuleIndices(v.affectedCellIndices),currentAffectedCellIndices:decodeModuleIndices(v.currentAffectedCellIndices),triggerAffectedCellIndices:decodeModuleIndices(v.triggerAffectedCellIndices),id:num(v.id),stringKey:str(v.stringKey),alarm:str(v.alarm,'UNKNOWN'),subjectKey:str(v.subjectKey,'STRING'),cellIndex:nullableNumber(v.cellIndex),status:str(v.status,'UNKNOWN'),conditionActive:v.conditionActive===true,raisedAt:nullableString(v.raisedAt),conditionClearedAt:nullableString(v.conditionClearedAt),clearedAt:nullableString(v.clearedAt),acknowledgedAt:nullableString(v.acknowledgedAt),acknowledgedBy:nullableString(v.acknowledgedBy),triggerObservedValue:nullableNumber(v.triggerObservedValue),triggerThresholdValue:nullableNumber(v.triggerThresholdValue),triggerReferenceKind:nullableString(v.triggerReferenceKind),triggerReferenceValue:nullableNumber(v.triggerReferenceValue),triggerReferenceEventId:nullableNumber(object(v.triggerReference).calibrationEventId),triggerReferenceSampleId:nullableNumber(v.triggerReferenceSampleId),unit:nullableString(v.unit),triggerReason:nullableString(v.triggerReason),triggerGeneration:nullableString(v.triggerGeneration),triggerSequence:nullableNumber(v.triggerSequence),triggerCapturedAt:nullableString(v.triggerCapturedAt),activeCalibration:activeCalibration(v.activeCalibration),policyVersion:num(v.policyVersion),triggerPolicyVersion:nullableNumber(v.triggerPolicyVersion),raiseSamples:num(v.raiseSamples),clearSamples:num(v.clearSamples),hysteresisValue:num(v.hysteresisValue),hysteresisUnit:str(v.hysteresisUnit),latching:v.latching===true,transitions:Array.isArray(v.transitions)?v.transitions.map(alarmTransition):[]};}
 export async function getBmsMonitoring(stringKey:string):Promise<BmsMonitoringFrame|null>{
     const response=await bmsRpc<{contractVersion?:unknown;frame?:unknown}>('bms.monitoring.get',{stringKey});
     // V1 included an unused calculationSnapshot; V2 removed it and V3 keeps the same JSON projection.
@@ -226,6 +270,18 @@ export async function listBmsMonitoringAlarmPage(options:BmsAlarmFilters={}):Pro
     const raw=response.processorCheckpoint;
     const checkpoint=raw&&typeof raw==='object'?object(raw):null;
     return{alarms:response.alarms.map(alarmOccurrence),processorCheckpoint:checkpoint?{publicationGeneration:nullableString(checkpoint.publicationGeneration),publicationRevision:nullableNumber(checkpoint.publicationRevision),processedAt:nullableString(checkpoint.processedAt)}:null,nextCursor:nullableString(response.nextCursor)};
+}
+export type BmsAlarmHistoryClearResult = { deletedCount: number; deletedTransitionCount: number; deletedEmailCount: number };
+/** Permanently delete closed alarm history; backend authorizes the platform administrator. */
+export async function clearBmsAlarmHistory(): Promise<BmsAlarmHistoryClearResult> {
+    const response = await bmsRpc<Partial<BmsAlarmHistoryClearResult>>('bms.monitoring.alarms.clearHistory', { confirm: true });
+    const count = (value: unknown): number => {
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+            throw new BmsBackendError('The backend returned an invalid alarm history deletion result.');
+        }
+        return value;
+    };
+    return { deletedCount: count(response.deletedCount), deletedTransitionCount: count(response.deletedTransitionCount), deletedEmailCount: count(response.deletedEmailCount) };
 }
 export async function listBmsMonitoringAlarms(options:BmsAlarmFilters={}){return(await listBmsMonitoringAlarmPage(options)).alarms;}
 /** Load every open occurrence; the backend caps each page at 200 records. */
@@ -259,6 +315,14 @@ export async function updateAllBmsBatchTiming(responseTimeoutMs:number,moduleRes
 export type BmsJournalLimits={maximumUseMiB:number;keepFreeMiB:number;maximumFileSizeMiB:number;maximumFiles:number;retentionDays:number;rateLimitIntervalSeconds:number;rateLimitBurst:number};
 export async function getBmsJournalLimits(){return bmsRpc<BmsJournalLimits>('bms.tools.journal.status',{});}
 export async function updateBmsJournalLimits(limits:BmsJournalLimits){return bmsRpc<BmsJournalLimits>('bms.tools.journal.configure',limits);}
+
+export function getBmsJournalRequestTrace() {
+    return bmsRpc<{ enabled: boolean }>('bms.tools.journal.requestTrace.status', {});
+}
+
+export function updateBmsJournalRequestTrace(enabled: boolean) {
+    return bmsRpc<{ enabled: boolean }>('bms.tools.journal.requestTrace.configure', { enabled });
+}
 
 export type BmsTcpBridge={id:string;alias:string;enabled:boolean;ip:string;port:number};
 export async function listBmsTcpBridges(){const response=await bmsRpc<{bridges?:BmsTcpBridge[]}>('bms.tools.tcp.list');return response.bridges??[];}
@@ -421,6 +485,13 @@ export function getWifiStatus(){return bmsRpc<WifiStatus>('bms.tools.maintenance
 export async function scanWifi(){const r=await bmsRpc<WifiNetwork[]|{networks?:WifiNetwork[]}>('bms.tools.maintenance.wifi',{action:'scan'});return Array.isArray(r)?r:r.networks??[];}
 export function connectWifi(ssid:string,bssid:string,password?:string){return bmsRpc('bms.tools.maintenance.wifi',{action:'connect',ssid,bssid,...(password?{password}:{})});}
 export function rebootBms(){return bmsRpc('bms.tools.system.reboot');}
+export async function restartBmsKiosk(){
+    // Recovery must not reuse an unresponsive cached browser connection.
+    // Submit once through a fresh transport; never retry an accepted system action.
+    resetBmsConnection();
+    const result = await bmsRpc<{accepted?: boolean}>('bms.tools.system.restartKiosk');
+    if (result.accepted !== true) throw new Error('The kiosk browser restart was not accepted.');
+}
 export function getMaintenanceStatus<T extends IrTaskStatus|TcTaskStatus|AddressTaskStatus>(session?:1|2){return bmsRpc<T>('bms.tools.maintenance.status',session===undefined?{}:{session});}
 export const DEFAULT_TA_SCAN_TIMEOUT_MS = 200;
 

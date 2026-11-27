@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { RefreshCw, Save, SlidersHorizontal } from '@lucide/svelte';
+    import BmsChangeHistory from './BmsChangeHistory.svelte';
     import { hasBmsSession, listBmsStrings, type BatteryString } from '$lib/services/bms-api';
     import { getAlarmPolicy, saveAlarmPolicy, historyTime, type AlarmPolicy, type AlarmPolicyValues } from '$lib/services/bms-monitoring-history';
 
@@ -29,6 +30,7 @@
     let values = $state<AlarmPolicyValues | null>(null);
     let mode = $state<AlarmPolicy['mode']>('DEFAULT');
     let loading = $state(true), saving = $state(false), error = $state(''), notice = $state('');
+    let changeHistoryRefresh = $state(0);
     let generation = 0;
     const editable = $derived(current?.editable === true && !loading && !saving);
     const dirty = $derived(!!current && !!values && (current.mode !== mode || JSON.stringify(current.policy) !== JSON.stringify(values)));
@@ -78,6 +80,7 @@
         saving = true; error = ''; notice = '';
         try {
             await saveAlarmPolicy({ stringKey: selected, expectedVersion: current.version, mode, policy: { ...values } });
+            if (request === generation) changeHistoryRefresh++;
             const readback = await getAlarmPolicy(selected);
             if (request === generation) { apply(readback); notice = 'Alarm policy saved and read back from the device.'; }
         } catch (cause) {
@@ -120,9 +123,11 @@
             <section class="condition automatic"><header><span class="bit">Bit 11</span><h3>Sensor / module failure</h3></header><p>Automatic quality, freshness and coverage checks. There is no numeric threshold to configure.</p></section>
         </div>
         <footer><span>{current.updatedAt ? `Updated ${historyTime(current.updatedAt)}${current.updatedBy ? ` · ${current.updatedBy}` : ''}` : 'Device default policy'}<small>Conditions are confirmed and cleared by the backend; saving does not acknowledge or clear an alarm.</small></span><button class="primary" type="button" disabled={!editable || !dirty || !!Object.keys(errors).length} onclick={save}><Save size={16} />{saving ? 'Saving…' : 'Save policy'}</button></footer>
+        <div class="change-history"><BmsChangeHistory scope={{ kind: 'alarm', stringKey }} refresh={changeHistoryRefresh} /></div>
     {/if}
 </section>
 
 <style>
+    .change-history{margin-top:15px}
     .page{min-width:0;color:#40516f}.page-head{margin-bottom:16px}.page-head h2{display:flex;align-items:center;gap:9px;margin:0;color:#172b4d;font-size:24px;font-weight:500}.page-head p{margin:7px 0;color:#718096;font-size:14px}.toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:14px;padding:15px;border:1px solid #dfe6f0;border-radius:10px;background:#fff}.toolbar>span{align-self:center;color:#718096;font-size:12px}.toolbar button{margin-left:auto}label{display:grid;gap:6px;color:#536078;font-size:13px}input,select{height:39px;min-width:0;width:100%;padding:0 10px;border:1px solid #d7dfeb;border-radius:7px;background:#fff;color:#273853;font:inherit}input:disabled,select:disabled{background:#f4f6fa;color:#67758c}input[aria-invalid=true]{border-color:#c94c42}.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}.condition{padding:16px;border:1px solid #dfe6f0;border-radius:10px;background:#fff}.condition header{display:flex;align-items:center;gap:9px}.condition h3{margin:0;color:#31415c;font-size:15px;font-weight:600}.bit{flex-shrink:0;padding:4px 6px;border-radius:5px;background:#edf3ff;color:#1749ad;font-size:11px}.condition p{min-height:34px;margin:9px 0 13px;color:#718096;font-size:12px;line-height:1.5}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.fields>label:only-child{grid-column:1/-1}.automatic{background:#f7f9fc}.automatic p{min-height:0;margin-bottom:0}.message{padding:11px 13px;border:1px solid #dae3f0;border-radius:8px;background:#f3f7ff;font-size:13px;line-height:1.5}.error{border-color:#f3cac6;color:#b42318;background:#fff1f0}.success{border-color:#cae7d5;color:#28784e;background:#f2fbf5}.field-error{color:#b42318}.empty{padding:50px 20px;text-align:center;color:#718096}footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:15px;padding:15px;border:1px solid #dfe6f0;border-radius:10px;background:#fff}footer>span{color:#718096;font-size:12px}footer small{display:block;margin-top:5px}.primary,.secondary{display:inline-flex;flex-shrink:0;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:8px 14px;border:1px solid #cbd8ef;border-radius:7px;background:#fff;color:#1749ad;font:inherit;font-size:13px;cursor:pointer}.primary{background:#1749ad;border-color:#1749ad;color:#fff}button:disabled{opacity:.5;cursor:not-allowed}@media(max-width:800px){.groups{grid-template-columns:1fr}}@media(max-width:480px){.toolbar{align-items:stretch;flex-direction:column}.toolbar button{margin:0}.fields{grid-template-columns:1fr}footer{align-items:stretch;flex-direction:column}}
 </style>

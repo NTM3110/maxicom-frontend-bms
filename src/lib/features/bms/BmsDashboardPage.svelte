@@ -1,14 +1,15 @@
 <script lang="ts">
+	import { getBmsHealthDashboardSnapshot as getBmsDashboardSnapshot, type BmsHealthDashboardItem as BmsDashboardItem } from '$lib/services/bms-runtime-health';
 	import { Activity, ArrowLeft, Home, Play, RefreshCw, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import BmsLiveStringPanel from './BmsLiveStringPanel.svelte';
 	import MeasurementHistoryPage from './MeasurementHistoryPage.svelte';
 	import { countFleetActiveAlarms } from '$lib/services/bms-alarm-summary';
-	import { createCalibrationEvent, getBmsDashboardSnapshot, getCalibrationEvent, hasBmsSession, listCalibrationEvents, listOpenBmsMonitoringAlarms, startCalibrationEvent, type BmsAlarmOccurrence, type BmsDashboardItem, type CalibrationEventDetail, type CalibrationEventType, type DischargeCurrentDirection } from '$lib/services/bms-api';
+	import { createCalibrationEvent, getCalibrationEvent, hasBmsSession, listCalibrationEvents, listOpenBmsMonitoringAlarms, startCalibrationEvent, type BmsAlarmOccurrence, type CalibrationEventDetail, type CalibrationEventType, type DischargeCurrentDirection } from '$lib/services/bms-api';
 	import { emptyBmsSiteProfile, type BmsSiteProfile } from '$lib/services/bms-asset-profile';
 	import { getBmsAssetSite } from '$lib/services/bms-api';
 
-	let { onOpenCalibration = (_stringIndex:number,_eventId=0) => undefined, onOpenAlerts = (_stringKey:string) => undefined, canOperate = true }: { onOpenCalibration?: (stringIndex:number,eventId?:number) => void; onOpenAlerts?: (stringKey:string) => void; canOperate?: boolean } = $props();
+	let { initialExpandedStringKey = '', onOpenCalibration = (_stringIndex:number,_eventId=0) => undefined, onOpenAlerts = (_stringKey:string) => undefined, canOperate = true }: { initialExpandedStringKey?: string; onOpenCalibration?: (stringIndex:number,eventId?:number) => void; onOpenAlerts?: (stringKey:string) => void; canOperate?: boolean } = $props();
 	let site=$state<BmsSiteProfile>(emptyBmsSiteProfile());
 	let items=$state<BmsDashboardItem[]>([]),loading=$state(false),error=$state('');
 	let alarmsByString=$state<Record<string,BmsAlarmOccurrence[]|null>>({});
@@ -30,7 +31,7 @@
 	let unknownAlarmStrings=$derived(items.filter(item=>statusFor(item)==='unknown').length);
 	let selectedOpenCalibration = $derived(selectedCalibrationString ? calibrationFor(selectedCalibrationString) : null);
 
-	onMount(()=>{mounted=true;void loadSite();void load();const timer=setInterval(()=>{void loadSite();void load(false)},15000);return()=>{mounted=false;clearInterval(timer)}});
+	onMount(()=>{expandedStringId=initialExpandedStringKey||null;mounted=true;void loadSite();void load();const timer=setInterval(()=>{void loadSite();void load(false)},15000);return()=>{mounted=false;clearInterval(timer)}});
 	async function loadSite(){if(!mounted)return;if(!hasBmsSession()){site=emptyBmsSiteProfile();return}try{const result=await getBmsAssetSite();if(!mounted||!hasBmsSession())return;site={...emptyBmsSiteProfile(),...(result.profile??{})}}catch{site=emptyBmsSiteProfile()}}
 	function load(showActivity=true):Promise<void>{
 		if(!mounted||!hasBmsSession())return Promise.resolve();

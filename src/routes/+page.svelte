@@ -13,6 +13,7 @@
 	import { watchIdleReturn, type IdleReturnSettings } from '$lib/services/bms-idle-return';
 	import NtpServerPage from '$lib/features/bms/NtpServerPage.svelte';
 	import BmsModbusServerPage from '$lib/features/bms/BmsModbusServerPage.svelte';
+	import IoModulePage from '$lib/features/connectivity/IoModulePage.svelte';
 	import SystemInfoPage from '$lib/features/system/SystemInfoPage.svelte';
 	import SerialTcpPage from '$lib/features/connectivity/SerialTcpPage.svelte';
 	import NetworkPage from '$lib/features/connectivity/NetworkPage.svelte';
@@ -40,6 +41,7 @@
 	let applianceTime = $state('');
 	let idleReturn = $state<IdleReturnSettings | null>(null);
 	let monitoringOverviewRevision = $state(0);
+	let monitoringStringKey = $state('');
 
 	$effect(() => {
 		bmsSessionRevision;
@@ -162,8 +164,20 @@
 	});
 
 	function selectItem(item: NavigationItem) {
+		if (item.id === 'health-monitor_bms') {
+			monitoringStringKey = '';
+			monitoringOverviewRevision += 1;
+		}
 		if (item.id === 'alerts') alertsStringKey = '';
 		if (item.id === 'calibration') calibrationEventId = 0;
+		activeItem = item;
+	}
+
+	function openMonitoringString(stringKey: string) {
+		if (!currentUser || currentUser.passwordChangeRequired || !hasBmsSession()) return;
+		const item = visibleGroups.flatMap((group) => group.items).find((entry) => entry.id === 'health-monitor_bms');
+		if (!item) return;
+		monitoringStringKey = stringKey;
 		activeItem = item;
 	}
 
@@ -189,6 +203,7 @@
 	function handleAuthenticated(user: AppUser) {
         loginReason = '';
         currentUser = user;
+        monitoringStringKey = '';
         bmsSessionRevision += 1;
 		if (deviceConfig?.device.product === 'bms') activeItem = getDefaultItem(deviceConfig);
     }
@@ -229,7 +244,7 @@
 		recovery={{ username: currentUser.username, onChanged: handleRecoveryPasswordChanged, onCancel: handleSignOut }} />
 {:else}
 <div class:sidebar-collapsed={effectiveSidebarCollapsed} class="application-shell">
-	<AppSidebar collapsed={effectiveSidebarCollapsed} activeItem={activeItem.id} groups={visibleGroups} onSelect={selectItem} />
+	<AppSidebar collapsed={effectiveSidebarCollapsed} keyboardEnabled={deviceConfig?.device.product === 'bms'} activeItem={activeItem.id} groups={visibleGroups} onSelect={selectItem} />
 
 	<section class="workspace">
 		<header class="topbar">
@@ -265,17 +280,19 @@
 		<main class="content" aria-label="Application content">
 			{#key bmsSessionRevision}
 			{#if activeItem.id === 'health-monitor_bms'}
-				{#key monitoringOverviewRevision}<BmsDashboardPage onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} canOperate={canOperateBms} />{/key}
+				{#key monitoringOverviewRevision}<BmsDashboardPage initialExpandedStringKey={monitoringStringKey} onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} canOperate={canOperateBms} />{/key}
 			{:else if activeItem.id === 'health-monitor_hybrid'}
 				<RtsStatusPage config={deviceConfig} />
 			{:else if activeItem.id === 'battery-strings'}
-				<BatteryStringsPage />
+				<BatteryStringsPage onOpenMonitoring={openMonitoringString} />
 			{:else if activeItem.id === 'system-info'}
 				<SystemInfoPage config={deviceConfig} />
 			{:else if activeItem.id === 'serial-tcp'}
 				<SerialTcpPage config={deviceConfig} />
 			{:else if activeItem.id === 'modbus-server'}
 				<BmsModbusServerPage />
+			{:else if activeItem.id === 'io-module'}
+				<IoModulePage canConfigure={canAdministerBms} />
 			{:else if activeItem.id === 'network'}
 				<NetworkPage config={deviceConfig} />
 			{:else if activeItem.id === 'vpn'}

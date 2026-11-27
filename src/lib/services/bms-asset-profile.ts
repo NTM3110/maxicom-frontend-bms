@@ -10,6 +10,7 @@ export type BmsDeviceProfile = {
 	dcLevel: string;
 	batteryBankId: string;
 	manufacturer: string;
+	model: string;
 	technology: string;
 	normalVoltage: string;
 	batchLotNumber: string;
@@ -34,5 +35,5 @@ export function emptyBmsSiteProfile(): BmsSiteProfile {
 }
 
 export function emptyBmsDeviceProfile(): BmsDeviceProfile {
-	return { dcLevel: '', batteryBankId: '', manufacturer: '', technology: '', normalVoltage: '', batchLotNumber: '', manufacturingDate: '', commissioningDate: '', installationDate: '', responsiblePerson: '', sensorMapping: '', sensorCalibrationStatus: '', currentLimit: '', testOcv: '', testFloatVoltage: '', testIr: '', testNegativeTerminalTemp: '', sohWarningThreshold: '', sohReplaceThreshold: '', replacementDate: '' };
+	return { dcLevel: '', batteryBankId: '', manufacturer: '', model: '', technology: '', normalVoltage: '', batchLotNumber: '', manufacturingDate: '', commissioningDate: '', installationDate: '', responsiblePerson: '', sensorMapping: '', sensorCalibrationStatus: '', currentLimit: '', testOcv: '', testFloatVoltage: '', testIr: '', testNegativeTerminalTemp: '', sohWarningThreshold: '', sohReplaceThreshold: '', replacementDate: '' };
 }

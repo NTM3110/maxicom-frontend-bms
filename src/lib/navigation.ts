@@ -4,6 +4,7 @@ import {
 	Cable,
 	ChartNoAxesCombined,
 	CircleGauge,
+	CircuitBoard,
 	Clock3,
 	Database,
 	Gauge,
@@ -53,6 +54,7 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 		items: [
 			{ id: 'serial-tcp', label: 'Serial & TCP', icon: Cable },
 			{ id: 'modbus-server', label: 'Modbus Server', icon: Server },
+			{ id: 'io-module', label: 'I/O Module', icon: CircuitBoard },
 			{ id: 'network', label: 'Network', icon: Network },
 			{ id: 'vpn', label: 'VPN', icon: ShieldCheck }
 		]

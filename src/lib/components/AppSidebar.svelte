@@ -1,13 +1,16 @@
 <script lang="ts">
 	import type { NavigationItem } from '$lib/navigation';
+	import KeyboardLogoButton from './KeyboardLogoButton.svelte';
 
 	let {
 		collapsed = false,
+		keyboardEnabled = false,
 		activeItem = 'health-monitor_bms',
 		groups,
 		onSelect
 	}: {
 		collapsed?: boolean;
+		keyboardEnabled?: boolean;
 		activeItem?: string;
 		groups: { label?: string; items: NavigationItem[] }[];
 		onSelect: (item: NavigationItem) => void;
@@ -20,8 +23,10 @@
 
 <aside class:collapsed class="sidebar" aria-label="Main navigation">
 	<div class="brand">
+		<KeyboardLogoButton enabled={keyboardEnabled}>
 		<img class="full-logo" src="/brand/maxicom-logo.png" alt="MAXiCom" />
 		<img class="compact-logo" src="/brand/at-energy-key-visual.png" alt="AT Energy" />
+		</KeyboardLogoButton>
 	</div>
 
 	<nav class="navigation">

@@ -14,6 +14,7 @@
       "assets",
       "serial-tcp",
       "modbus-server",
+      "io-module",
       "network",
       "ntp-server",
       "calibration",

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { BmsRuntimeHealth } from '$lib/services/bms-runtime-health';
 	import { BatteryCharging, Download, History, Maximize2, Minimize2 } from '@lucide/svelte';
 	import { countActiveAlarms } from '$lib/services/bms-alarm-summary';
 	import BmsActiveCalibrationStatus from './BmsActiveCalibrationStatus.svelte';
@@ -14,7 +15,7 @@
 		CELL_RESISTANCE: { label: 'Cell resistance', unit: 'µΩ', measurement: 'resistance' },
 		SENSOR_MODULE_FAILURE: { label: 'Sensor / module failure' }
 	};
-	let { item, calibration = null, alarmOccurrences = null, onOpenCalibration = () => undefined, onOpenAlerts = () => undefined, onOpenHistory, expanded = false, onToggleExpanded = () => undefined }: { item:BmsDashboardItem; calibration?:CalibrationEventDetail|null; alarmOccurrences?:BmsAlarmOccurrence[]|null; onOpenCalibration?:()=>void; onOpenAlerts?:()=>void; onOpenHistory?:()=>void; expanded?:boolean; onToggleExpanded?:()=>void }=$props();
+	let { item, calibration = null, alarmOccurrences = null, onOpenCalibration = () => undefined, onOpenAlerts = () => undefined, onOpenHistory, expanded = false, onToggleExpanded = () => undefined }: { item:BmsDashboardItem & { runtimeHealth?: BmsRuntimeHealth | null }; calibration?:CalibrationEventDetail|null; alarmOccurrences?:BmsAlarmOccurrence[]|null; onOpenCalibration?:()=>void; onOpenAlerts?:()=>void; onOpenHistory?:()=>void; expanded?:boolean; onToggleExpanded?:()=>void }=$props();
 	let tab=$state<CellMode>('voltage');
 	let exportFormat = $state<'XLSX' | 'PDF'>('XLSX');
 	let exporting = $state(false);
@@ -56,8 +57,8 @@
 	let stringDisconnected=$derived(!item.telemetry.active||item.telemetry.calculation.snapshotStale||[item.telemetry.summary.avgVoltage,item.telemetry.summary.avgResistance,item.telemetry.summary.stringVoltage,item.telemetry.summary.stringCurrent,item.telemetry.summary.avgTemperature].every(input=>input===null));
 	let stringTone=$derived(alarmOccurrences===null?'unknown':alarmCount>0?'alarm':stringDisconnected?'offline':'normal');
 	let snapshot=$derived(item.telemetry.calculation.snapshotTimestamp?new Date(item.telemetry.calculation.snapshotTimestamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}):'N/A');
-	let readinessTone=$derived(item.readiness?.complete?'normal':item.readiness?'pending':'offline');
-	let readinessLabel=$derived(item.readiness?.complete?'Ready':item.readiness?'Starting':'Not reported');
+	let readinessTone=$derived(item.runtimeHealth?.componentsReady?'normal':item.runtimeHealth?'pending':'offline');
+	let readinessLabel=$derived(item.runtimeHealth?.componentsReady?'Ready':item.runtimeHealth?'Starting':'Unavailable');
 	let diagnosticMessage=$derived.by(()=>{
 		const telemetry=item.telemetry;
 		if(telemetry.calculation.snapshotStale)return telemetry.calculation.snapshotAgeMs===null?'Live snapshot is stale.':`Live snapshot is ${Math.floor(telemetry.calculation.snapshotAgeMs/1000)} seconds old.`;
@@ -149,8 +150,8 @@
 			<div class:live={channelAvailable(item.telemetry.summary.stringSoC)||channelAvailable(item.telemetry.summary.stringSoH)}><span>SOC / SOH</span><strong><i></i>{channelAvailable(item.telemetry.summary.stringSoC)||channelAvailable(item.telemetry.summary.stringSoH)?'On':'Off'}</strong></div>
 		</div>
 		<div class="status-meta">
-			<span class={`meta-state ${readinessTone}`}><i></i>Readiness: {readinessLabel}</span>
-			<span>TA {item.readiness?.successfulTaIds.length??0}/{item.readiness?.expectedCellCount??item.config.cellQty} · TC {item.readiness?.tcState??'N/A'}</span>
+			<span class={`meta-state ${readinessTone}`} title="Readiness of the configured TA/TC OpenEMS components, independent of sensor data"><i></i>Readiness: {readinessLabel}</span>
+			<span title="Fresh sensor data from the latest complete acquisition snapshot">TA {item.runtimeHealth ? item.runtimeHealth.snapshotSequence === null ? 'Pending' : `${item.runtimeHealth.availableTaCount}/${item.runtimeHealth.expectedCellCount}` : 'Unavailable'} · TC {item.runtimeHealth?.tcDataState === 'AVAILABLE' ? 'Available' : item.runtimeHealth?.tcDataState === 'PENDING' ? 'Pending' : 'Unavailable'}</span>
 			<span>Snapshot {item.telemetry.calculation.snapshotSequence??'N/A'} · Updated {snapshot}</span>
 		</div>
 		{#if diagnosticMessage}<div class="status-note warning" title={diagnosticMessage}>{diagnosticMessage}</div>{/if}

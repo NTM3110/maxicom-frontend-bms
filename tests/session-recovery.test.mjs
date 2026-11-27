@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 function fixture(){
  const storage=new Map([['maxiems-platform-token','old'],['maxicom-app-session','user']]),requests=[];
- class Socket{static CONNECTING=0;static OPEN=1;readyState=1;constructor(){queueMicrotask(()=>this.onopen())}send(value){requests.push({socket:this,...JSON.parse(value)})}}
+ class Socket{static CONNECTING=0;static OPEN=1;readyState=1;constructor(){queueMicrotask(()=>this.onopen())}close(){this.readyState=3;this.onclose?.()}send(value){requests.push({socket:this,...JSON.parse(value)})}}
  const compile=(path,exports,require)=>runInNewContext(ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,require,WebSocket:Socket,sessionStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},setTimeout,clearTimeout,TextEncoder,crypto:globalThis.crypto});
  const api={};compile('../src/lib/services/bms-api.ts',api,name=>name==='$app/environment'?{browser:true}:name.endsWith('/app-auth')?{signOutApp:()=>storage.delete('maxicom-app-session')}:name.endsWith('/backend-settings')?{bmsWebSocketUrl:()=> 'ws://test/'}:{});
  return{api,storage,requests,compile,respond:(request,response)=>request.socket.onmessage({data:JSON.stringify({id:request.id,...response})})};
@@ -55,4 +55,59 @@ test('recovery login preserves the rotation requirement across session readback'
  await f.api.notifyBmsKeyboard('dialer');
  assert.equal(f.requests.length, 3);
  assert.equal(f.api.bmsSessionToken(), result.token);
+});
+
+
+test('kiosk restart sends authenticated fixed RPC and requires an accepted response', async () => {
+ const f=fixture();
+ const request=f.api.restartBmsKiosk(); await ready();
+ assert.equal(f.requests[0].method,'bms.tools.system.restartKiosk');
+ assert.deepEqual(f.requests[0].params,{token:'old'});
+ f.respond(f.requests[0],{result:{accepted:true}}); await request;
+ const rejected=assert.rejects(f.api.restartBmsKiosk(),/not accepted/); await ready();
+ f.respond(f.requests[1],{result:{accepted:false}}); await rejected;
+ const failed=assert.rejects(f.api.restartBmsKiosk(),/Administrator permission/); await ready();
+ f.respond(f.requests[2],{error:{message:'Administrator permission is required'}}); await failed;
+ assert.equal(f.api.bmsSessionToken(),'old');
+});
+
+
+test('kiosk recovery replaces an unresponsive cached socket and submits exactly once', async () => {
+ const f=fixture();
+ const old=assert.rejects(f.api.openemsRpc('stalled-read',{},60000),/connection was restarted/);
+ await ready(); const previousSocket=f.requests[0].socket;
+ const recovery=f.api.restartBmsKiosk(); await old; await ready();
+ assert.equal(previousSocket.readyState,3);
+ assert.notEqual(f.requests[1].socket,previousSocket);
+ assert.equal(f.requests[1].method,'bms.tools.system.restartKiosk');
+ assert.equal(f.requests[1].params.token,'old');
+ f.respond(f.requests[1],{result:{accepted:true}}); await recovery;
+ assert.equal(f.requests.filter(r=>r.method==='bms.tools.system.restartKiosk').length,1);
+});
+
+
+test('logo force uses a fresh socket without cancelling unrelated shared RPCs', async () => {
+ const f=fixture();
+ const old=f.api.openemsRpc('pending-config-mutation',{},60000);
+ await ready();const previous=f.requests[0].socket;
+ const force=f.api.forceOpenBmsKeyboard();await ready();
+ assert.equal(previous.readyState,1);assert.notEqual(f.requests[1].socket,previous);
+ assert.equal(f.requests[1].method,'bms.tools.keyboard.open');assert.deepEqual(f.requests[1].params,{token:'old'});
+ f.respond(f.requests[1],{result:{requested:true}});await force;
+ assert.equal(f.requests[1].socket.readyState,3);
+ f.respond(f.requests[0],{result:{saved:true}});assert.equal((await old).saved,true);
+ assert.equal(f.requests.filter(r=>r.method==='bms.tools.keyboard.open').length,1);
+ f.storage.delete('maxiems-platform-token');
+ const loginForce=f.api.forceOpenBmsKeyboard();await ready();
+ assert.deepEqual(f.requests[2].params,{});f.respond(f.requests[2],{result:{requested:true}});await loginForce;
+});
+
+test('force failure closes only its own socket and does not retry', async () => {
+ const f=fixture();
+ await assert.rejects(f.api.forceOpenBmsKeyboard(5),/did not respond/);
+ assert.equal(f.requests.length,1);assert.equal(f.requests[0].socket.readyState,3);
+ assert.equal(f.api.bmsSessionToken(),'old');
+ const failed=assert.rejects(f.api.forceOpenBmsKeyboard(),/controller unavailable/);await ready();
+ f.respond(f.requests[1],{error:{message:'controller unavailable',code:-32000}});await failed;
+ assert.equal(f.requests[1].socket.readyState,3);assert.equal(f.requests.length,2);
 });

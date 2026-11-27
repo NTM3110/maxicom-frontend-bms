@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { Check, ClipboardList, Save } from '@lucide/svelte';
 	import Panel from './BmsPanel.svelte';
+	import BmsChangeHistory from './BmsChangeHistory.svelte';
 	import Field from './BmsField.svelte';
 	import Read from './BmsReadField.svelte';
 	import { getBmsAssetSite, getBmsAssetString, getBmsStringTelemetry, hasBmsSession, listBmsAssetSohHistory, listBmsStrings, saveBmsAssetProfiles, updateBmsAssetEditLease, type BmsAssetStringConfiguration, type BmsAssetTestReference, type BatteryString, type BmsSohHistoryPoint, type BmsStringTelemetry } from '$lib/services/bms-api';
@@ -18,6 +19,7 @@
 	let selectedIndex = $state(0);
 	let telemetry = $state<BmsStringTelemetry | null>(null);
 	let history = $state<BmsSohHistoryPoint[]>([]);
+	let changeHistoryRefresh = $state(0);
 	let site = $state<BmsSiteProfile>(emptyBmsSiteProfile());
 	let device = $state<BmsDeviceProfile>(emptyBmsDeviceProfile());
 	let loading = $state(true);
@@ -133,6 +135,7 @@
 		try {
 			await saveBmsAssetProfiles(leaseId, { ...site }, index || undefined, index ? { ...device } : undefined);
 			committed = true;
+			changeHistoryRefresh++;
 			const [savedSite, savedDevice, savedHistory] = await Promise.all([
 				getBmsAssetSite(),
 				index ? getBmsAssetString(index) : Promise.resolve(null),
@@ -168,7 +171,7 @@
 	<div class="wide shared"><Panel title="Site information — shared by all devices"><div class="grid shared-grid"><Field readOnly={!editing} label="Owner" bind:value={site.owner}/><Field readOnly={!editing} label="Operational team" bind:value={site.operationalTeam}/><Field readOnly={!editing} label="Substation" bind:value={site.substation}/><Field readOnly={!editing} label="Geographic coordinates" bind:value={site.coordinates}/><Field readOnly={!editing} label="MAXiCom serial number" bind:value={site.maxicomSerial}/></div></Panel></div>
 	<section class="device-records"><div><strong>Battery string records</strong><span>Select a string to edit only its device-specific information.</span></div><label>String ID<select bind:value={selectedIndex} disabled={saving || loading} onchange={() => void loadDevice()}><option value={0}>No string selected</option>{#each strings as s}<option value={s.stringIndex}>{s.id}</option>{/each}</select></label>{#if !hasBmsSession()}<span>Sign in to load saved profiles</span>{/if}</section>
 	<div class="two">
-		<Panel title="Battery identity"><div class="grid"><Field readOnly={!editing} label="DC level" bind:value={device.dcLevel}/><Field readOnly={!editing} label="Battery bank / string ID" bind:value={device.batteryBankId}/></div></Panel>
+		<Panel title="Battery identity"><div class="grid"><Field readOnly={!editing} label="DC level" bind:value={device.dcLevel}/><Field readOnly={!editing} label="Battery bank / string ID" bind:value={device.batteryBankId}/><Field readOnly={!editing || !selectedIndex || !deviceReady} label="Asset model" maxlength={160} bind:value={device.model}/></div></Panel>
 		<Panel title="Technical">
 			<div class="grid">
 				{#if configuration === undefined}
@@ -221,6 +224,7 @@
 			<Read label={reference?.sohPct == null ? 'SoH (live estimate)' : 'SoH'} value={testValue(reference?.sohPct ?? telemetry?.summary.stringSoH, '%', 1)}/>
 			<Field readOnly={!editing} label="SOH warning limit (%)" type="number" bind:value={device.sohWarningThreshold}/><Field readOnly={!editing} label="SOH replacement limit (%)" type="number" bind:value={device.sohReplaceThreshold}/><Field readOnly={!editing} label="Planned replacement date" type="date" bind:value={device.replacementDate}/></div></Panel></div>
 	<div class="wide"><Panel title="Completed calibration SoH history">{#if !selected}<p class="history-empty">Select a string to view calibration results.</p>{:else if history.length}<div class="history-list"><table><thead><tr><th>Measured at</th><th>SoH</th><th>Source</th></tr></thead><tbody>{#each history as point}<tr><td>{new Date(point.measuredAt).toLocaleString()}</td><td>{fmt(point.soh, 1)} %</td><td>{point.source}{#if point.sourceEventId != null}<span> · </span>{#if onOpenReport}<button type="button" onclick={() => onOpenReport?.(Number(selectedIndex), point.sourceEventId!)}>Event #{point.sourceEventId}</button>{:else}Event #{point.sourceEventId}{/if}{/if}</td></tr>{/each}</tbody></table></div>{:else}<p class="history-empty">No completed calibration SoH results for this string.</p>{/if}</Panel></div>
+	{#if ready}<BmsChangeHistory scope={{ kind: 'asset', stringIndex: Number(selectedIndex) || undefined }} refresh={changeHistoryRefresh} />{/if}
 </section>
 <style>
 	.test-reference { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 14px; color:#536078; }

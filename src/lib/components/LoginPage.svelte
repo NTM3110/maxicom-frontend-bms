@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Eye, EyeOff, LoaderCircle } from '@lucide/svelte';
+	import KeyboardLogoButton from './KeyboardLogoButton.svelte';
 	import type { DeviceConfig } from '$lib/device-config';
 	import { changeBmsPassword } from '$lib/services/bms-api';
 	import { signInApplication } from '$lib/services/application-login';
@@ -75,7 +76,7 @@
 <main class="login-page">
 	<section class="login-card">
 		<div class="form-side">
-			<img class="logo" src="/brand/maxicom-logo.png" alt="MAXiCom" />
+			<div class="login-logo"><KeyboardLogoButton enabled={config?.device.product === 'bms'}><img class="logo" src="/brand/maxicom-logo.png" alt="MAXiCom" /></KeyboardLogoButton></div>
 			{#if recovery}
 				<form onsubmit={rotatePassword}>
 					<h1>Change your password</h1>
@@ -132,6 +133,7 @@
 </main>
 
 <style>
+	.login-logo { display:grid;place-items:center; }
 	:global(*){box-sizing:border-box}:global(html),:global(body){margin:0;min-width:320px;min-height:100%}:global(body){font-family:"Neue Haas Grotesk Text Pro","Neue Haas Grotesk Display Pro","Helvetica Neue",Arial,sans-serif;font-synthesis:none;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
 	.login-page{display:grid;min-height:100vh;padding:22px;place-items:center;color:#263952;background:#f5f7fc}
 	.login-card{width:min(410px,100%);overflow:hidden;border:1px solid #dfe6f0;border-radius:13px;background:#fff;box-shadow:0 14px 38px rgba(29,48,82,.08)}
