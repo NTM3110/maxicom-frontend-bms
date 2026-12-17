@@ -5,7 +5,7 @@
 	import BmsLiveStringPanel from './BmsLiveStringPanel.svelte';
 	import MeasurementHistoryPage from './MeasurementHistoryPage.svelte';
 	import { countFleetActiveAlarms } from '$lib/services/bms-alarm-summary';
-	import { createCalibrationEvent, getCalibrationEvent, hasBmsSession, listCalibrationEvents, listOpenBmsMonitoringAlarms, startCalibrationEvent, type BmsAlarmOccurrence, type CalibrationEventDetail, type CalibrationEventType, type DischargeCurrentDirection } from '$lib/services/bms-api';
+	import { createCalibrationEvent, getCalibrationEvent, hasBmsSession, listCalibrationEvents, listOpenBmsMonitoringAlarms, startCalibrationEvent, type BmsAlarmOccurrence, type CalibrationEventDetail, type CalibrationEventType } from '$lib/services/bms-api';
 	import { emptyBmsSiteProfile, type BmsSiteProfile } from '$lib/services/bms-asset-profile';
 	import { getBmsAssetSite } from '$lib/services/bms-api';
 
@@ -23,7 +23,6 @@
 	let calibrateOpen=$state(false),creatingCalibration=$state(false),calibrationCreateError=$state(''),calibrationStringIndex=$state(0);
 	let calibrationType=$state<Extract<CalibrationEventType,'INITIAL_BASELINE'|'MONTHLY_INSPECTION'>>('INITIAL_BASELINE');
 	let selectedCalibrationString = $derived(items.find(item => item.config.stringIndex === calibrationStringIndex));
-	let currentDirection = $derived<DischargeCurrentDirection>(selectedCalibrationString?.config.dischargeCurrentDirection ?? 'POSITIVE');
 	let mounted=false;
 	let loadPromise:Promise<void>|null=null;
 	let activeAlarmCount=$derived(countFleetActiveAlarms(items.map(item=>item.config.id),alarmsByString));
@@ -132,8 +131,8 @@
 			if (!openEvent) {
 				try {
 					openEvent = calibrationType === 'INITIAL_BASELINE'
-						? await createCalibrationEvent({ stringIndex, eventType: 'INITIAL_BASELINE', currentDirection, dischargeMethod: 'C10', dischargeEndpointMode: 'FULL_CUTOFF' })
-						: await createCalibrationEvent({ stringIndex, eventType: 'MONTHLY_INSPECTION', currentDirection });
+						? await createCalibrationEvent({ stringIndex, eventType: 'INITIAL_BASELINE', currentDirection: 'NEGATIVE', dischargeMethod: 'C10', dischargeEndpointMode: 'FULL_CUTOFF' })
+						: await createCalibrationEvent({ stringIndex, eventType: 'MONTHLY_INSPECTION', currentDirection: 'NEGATIVE' });
 				} catch (cause) {
 					if (!duplicateOpenEvent(cause)) throw cause;
 					openEvent = await recoverOpenCalibration(selected);

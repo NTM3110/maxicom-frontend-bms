@@ -25,8 +25,8 @@
 		event.preventDefault();
 		if (!recovery || submitting) return;
 		error = '';
-		if (newPassword.length < 12 || !newPassword.trim()) {
-			error = 'Enter a new password of at least 12 characters.';
+		if (!newPassword.trim()) {
+			error = 'Enter a new password.';
 			return;
 		}
 		if (newPassword === password) {
@@ -87,11 +87,11 @@
 					</label>
 					<label>
 						<span>New password</span>
-						<input bind:value={newPassword} type="password" autocomplete="new-password" minlength="12" required />
+						<input bind:value={newPassword} type="password" autocomplete="new-password" required />
 					</label>
 					<label>
 						<span>Confirm new password</span>
-						<input bind:value={confirmation} type="password" autocomplete="new-password" minlength="12" required />
+						<input bind:value={confirmation} type="password" autocomplete="new-password" required />
 					</label>
 					{#if error}<p class="error" role="alert">{error}</p>{/if}
 					<button class="submit" type="submit" disabled={submitting}>

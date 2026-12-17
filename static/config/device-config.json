@@ -10,6 +10,7 @@
     "defaultItem": "health-monitor_bms",
     "enabledItems": [
       "health-monitor_bms",
+      "measurement-history",
       "battery-strings",
       "assets",
       "serial-tcp",

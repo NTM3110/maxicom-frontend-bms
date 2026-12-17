@@ -111,7 +111,6 @@
 	function measured(input:number|null|undefined,digits:number,unit:string){return input===null||input===undefined?'—':`${input.toFixed(digits)} ${unit}`}
 	function configured(input:number,digits:number,unit:string){return !Number.isFinite(input)||input<=0?'N/A':`${input.toFixed(digits)} ${unit}`}
 	function extreme(index:number|null,valueInput:number|null,digits:number,unit:string){return index===null||valueInput===null?'—':`Cell ${index} · ${valueInput.toFixed(digits)} ${unit}`}
-	function channelAvailable(input:number|null){return item.telemetry.active&&!item.telemetry.calculation.snapshotStale&&input!==null}
 </script>
 
 <article class="string-panel" data-idle-return-blocked={exporting}>
@@ -140,15 +139,6 @@
 
 	{#if exportError}<p class="export-error" role="alert">{exportError}</p>{/if}
 	<section class="status-panel">
-		<header><h3>String status</h3>{#if stringTone==='alarm'}<button type="button" class="overall-status alarm" aria-label={`View ${alarmCount} ${alarmStateUncertain?'last known active':'active'} alarm${alarmCount===1?'':'s'} for ${stringLabel}`} onclick={(event)=>{event.stopPropagation();onOpenAlerts()}}><i></i>{alarmCount} {alarmStateUncertain?'last known active':'active'} alarm{alarmCount===1?'':'s'}</button>{:else}<span class={`overall-status ${stringTone}`}><i></i>{stringTone==='unknown'?'Alarm status unavailable':stringTone==='offline'?'No telemetry':'Live API'}</span>{/if}</header>
-		<div class="status-channels">
-			<div class:live={channelAvailable(item.telemetry.summary.avgVoltage)}><span>Cell voltage</span><strong><i></i>{channelAvailable(item.telemetry.summary.avgVoltage)?'On':'Off'}</strong></div>
-			<div class:live={channelAvailable(item.telemetry.summary.avgResistance)}><span>Resistance</span><strong><i></i>{channelAvailable(item.telemetry.summary.avgResistance)?'On':'Off'}</strong></div>
-			<div class:live={channelAvailable(item.telemetry.summary.stringVoltage)}><span>String voltage</span><strong><i></i>{channelAvailable(item.telemetry.summary.stringVoltage)?'On':'Off'}</strong></div>
-			<div class:live={channelAvailable(item.telemetry.summary.stringCurrent)}><span>Current</span><strong><i></i>{channelAvailable(item.telemetry.summary.stringCurrent)?'On':'Off'}</strong></div>
-			<div class:live={channelAvailable(item.telemetry.summary.avgTemperature)}><span>Temperature</span><strong><i></i>{channelAvailable(item.telemetry.summary.avgTemperature)?'On':'Off'}</strong></div>
-			<div class:live={channelAvailable(item.telemetry.summary.stringSoC)||channelAvailable(item.telemetry.summary.stringSoH)}><span>SOC / SOH</span><strong><i></i>{channelAvailable(item.telemetry.summary.stringSoC)||channelAvailable(item.telemetry.summary.stringSoH)?'On':'Off'}</strong></div>
-		</div>
 		<div class="status-meta">
 			<span class={`meta-state ${readinessTone}`} title="Readiness of the configured TA/TC OpenEMS components, independent of sensor data"><i></i>Readiness: {readinessLabel}</span>
 			<span title="Fresh sensor data from the latest complete acquisition snapshot">TA {item.runtimeHealth ? item.runtimeHealth.snapshotSequence === null ? 'Pending' : `${item.runtimeHealth.availableTaCount}/${item.runtimeHealth.expectedCellCount}` : 'Unavailable'} · TC {item.runtimeHealth?.tcDataState === 'AVAILABLE' ? 'Available' : item.runtimeHealth?.tcDataState === 'PENDING' ? 'Pending' : 'Unavailable'}</span>
@@ -159,10 +149,29 @@
 	</section>
 
 	<section class="string-data">
-		<header><h3>String Data</h3><span>Rated capacity {configured(item.config.ratedCapacity,0,'Ah')}</span></header>
+		<header>
+			<h3>String Data</h3>
+			<div class="string-data-meta">
+				<span class="rated-capacity">Rated capacity {configured(item.config.ratedCapacity,0,'Ah')}</span>
+				{#if stringTone === 'alarm'}
+					<button
+						type="button"
+						class="overall-status alarm"
+						aria-label={`View ${alarmCount} ${alarmStateUncertain ? 'last known active' : 'active'} alarm${alarmCount === 1 ? '' : 's'} for ${stringLabel}`}
+						onclick={(event) => { event.stopPropagation(); onOpenAlerts(); }}
+					>
+						<i></i>{alarmCount} {alarmStateUncertain ? 'last known active' : 'active'} alarm{alarmCount === 1 ? '' : 's'}
+					</button>
+				{:else}
+					<span class={`overall-status ${stringTone}`}>
+						<i></i>{stringTone === 'unknown' ? 'Alarm status unavailable' : stringTone === 'offline' ? 'No telemetry' : 'Live API'}
+					</span>
+				{/if}
+			</div>
+		</header>
 		<div class="metric-grid overview-metrics">
 			<div class="metric-card"><span>String voltage</span><strong>{measured(summary.stringVoltage, 2, 'V')}</strong></div>
-			<div class="metric-card"><span>Current</span><strong>{measured(summary.stringCurrent, 2, 'A')}</strong></div>
+			<div class="metric-card"><span title="TC current after offset. Positive means charge and negative means discharge.">Current</span><strong>{measured(summary.tcCurrentA, 2, 'A')}</strong></div>
 			<div class="metric-card"><span>Avg. temperature</span><strong>{measured(summary.avgTemperature, 1, '°C')}</strong></div>
 			<div class="metric-card"><span>String SoC</span><strong>{measured(summary.stringSoC, 1, '%')}</strong></div>
 		</div>
@@ -232,7 +241,7 @@
 		{:else}
 			<div class="cell-empty"><strong>No live cell data</strong><span>The table will populate when the BMS publishes a snapshot.</span></div>
 		{/if}
-		<div class="chart-block"><header><h3>Cell measurement profile</h3><span>{tab==='voltage'?'Voltage and resistance':tab==='temperature'?'Temperature and power (P = V × I)':'SOC and SOH'}</span></header>{#if apiCells.length}<BmsLiveCellChart mode={tab} cells={apiCells} stringCurrent={item.telemetry.summary.stringCurrent} cutoffVoltage={item.config.cutoffVoltage}/>{:else}<div class="chart-empty">No API telemetry available for this chart.</div>{/if}</div>
+		<div class="chart-block"><header><h3>Cell measurement profile</h3><span>{tab==='voltage'?'Voltage and resistance':tab==='temperature'?'Temperature and power (P = V × I)':'SOC and SOH'}</span></header>{#if apiCells.length}<BmsLiveCellChart mode={tab} cells={apiCells} stringCurrent={item.telemetry.summary.stringCurrent}/>{:else}<div class="chart-empty">No API telemetry available for this chart.</div>{/if}</div>
 	</div>
 	{/if}
 	</div>
@@ -307,9 +316,10 @@
 		border-bottom: 1px solid #e8edf4;
 	}
 	.header-calibration { grid-column: 1 / -1; min-width: 0; }
-	.string-title{display:flex;align-items:center;gap:10px;min-width:0;flex:1}.string-title>div{min-width:0}.string-icon{display:grid;flex:0 0 38px;width:38px;height:38px;place-items:center;border-radius:9px;color:#2653ba;background:#eaf0ff}.title-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.title-line h2{margin:0;overflow:hidden;color:#253956;font-size:17px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.title-line>span{padding:3px 8px;border-radius:10px;color:#40619a;background:#eef3fb;font-size:11px;white-space:nowrap}.string-title p{margin:4px 0 0;overflow:hidden;color:#6f7d91;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.overall-status{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:13px;font-size:11px;white-space:nowrap}.overall-status i,.meta-state i,.status-channels strong i,.legend i,.cell-group td:first-child i{width:7px;height:7px;border-radius:50%}.overall-status.normal{color:#267449;background:#e9f7ee}.overall-status.normal i,.meta-state.normal i,.status-channels .live strong i,.legend i.normal,.cell-group tr.normal td:first-child i{background:#39a867}.overall-status.alarm{color:#a93a31;background:#fff0ef}.overall-status.alarm i,.legend i.alarm,.cell-group tr.alarm td:first-child i{background:#d8473e}.overall-status.offline{color:#687588;background:#eef1f5}.overall-status.offline i,.meta-state.offline i,.legend i.offline,.cell-group tr.offline td:first-child i{background:#98a3b2}.legend i.retained,.cell-group tr.retained td:first-child i{background:#d99b2b}.meta-state.pending i{background:#dfa83e}
-	.status-panel{border-bottom:1px solid #e4eaf2;background:#fbfcfe}.status-panel>header,.string-data>header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:43px;padding:9px 13px}.status-panel>header{border-bottom:1px solid #e9eef5;background:#f6f9fd}.status-panel h3{margin:0;color:#354862;font-size:13px;font-weight:500}.string-data h3{margin:0;color:#2f435f;font-size:16px;font-weight:600}.status-channels{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:12px;background:#fff}.status-channels>div{min-width:0;padding:0 8px;border-right:1px solid #e8edf4}.status-channels>div:first-child{padding-left:0}.status-channels>div:last-child{padding-right:0;border-right:0}.status-channels span,.status-channels strong{display:block}.status-channels span{overflow:hidden;color:#758399;font-size:11px;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.status-channels strong{display:flex;align-items:center;gap:5px;margin-top:5px;color:#6d7889;font-size:12px;font-weight:500}.status-channels strong i{background:#a4aeba}.status-channels .live strong{color:#28744d}.status-meta{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;align-items:center;min-height:38px;padding:0 12px;border-top:1px solid #edf1f5;color:#617086;background:#f8fafd;font-size:11px}.status-meta>span{overflow:hidden;padding-right:8px;text-overflow:ellipsis;white-space:nowrap}.meta-state{display:inline-flex!important;align-items:center;gap:5px;color:#4b5e77;font-weight:500}.status-note{display:flex;align-items:center;min-height:34px;padding:7px 12px;border-top:1px solid #e7efe9;overflow:hidden;color:#406b55;background:#f4faf6;font-size:11px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}.status-note.warning{border-color:#efdfb8;color:#806127;background:#fff9eb}
-	.string-data{border-bottom:0}.string-data>header{min-height:43px;padding:8px 13px;border-top:1px solid #e8edf4;border-bottom:1px solid #e8edf4;background:#f6f9fd}.string-data header span{color:#68778d;font-size:12px}
+	.string-title{display:flex;align-items:center;gap:10px;min-width:0;flex:1}.string-title>div{min-width:0}.string-icon{display:grid;flex:0 0 38px;width:38px;height:38px;place-items:center;border-radius:9px;color:#2653ba;background:#eaf0ff}.title-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.title-line h2{margin:0;overflow:hidden;color:#253956;font-size:17px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.title-line>span{padding:3px 8px;border-radius:10px;color:#40619a;background:#eef3fb;font-size:11px;white-space:nowrap}.string-title p{margin:4px 0 0;overflow:hidden;color:#6f7d91;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.overall-status{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:13px;font-size:11px;white-space:nowrap}.overall-status i,.meta-state i,.legend i,.cell-group td:first-child i{width:7px;height:7px;border-radius:50%}.overall-status.normal{color:#267449;background:#e9f7ee}.overall-status.normal i,.meta-state.normal i,.legend i.normal,.cell-group tr.normal td:first-child i{background:#39a867}.overall-status.alarm{color:#a93a31;background:#fff0ef}.overall-status.alarm i,.legend i.alarm,.cell-group tr.alarm td:first-child i{background:#d8473e}.overall-status.offline{color:#687588;background:#eef1f5}.overall-status.offline i,.meta-state.offline i,.legend i.offline,.cell-group tr.offline td:first-child i{background:#98a3b2}.legend i.retained,.cell-group tr.retained td:first-child i{background:#d99b2b}.meta-state.pending i{background:#dfa83e}
+	.status-panel{border-bottom:1px solid #e4eaf2;background:#fbfcfe}.string-data h3{margin:0;color:#2f435f;font-size:16px;font-weight:600}.status-meta{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;align-items:center;min-height:38px;padding:0 12px;border-top:1px solid #edf1f5;color:#617086;background:#f8fafd;font-size:11px}.status-meta>span{overflow:hidden;padding-right:8px;text-overflow:ellipsis;white-space:nowrap}.meta-state{display:inline-flex!important;align-items:center;gap:5px;color:#4b5e77;font-weight:500}.status-note{display:flex;align-items:center;min-height:34px;padding:7px 12px;border-top:1px solid #e7efe9;overflow:hidden;color:#406b55;background:#f4faf6;font-size:11px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}.status-note.warning{border-color:#efdfb8;color:#806127;background:#fff9eb}
+	.string-data{border-bottom:0}.string-data>header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:43px;padding:8px 13px;border-top:1px solid #e8edf4;border-bottom:1px solid #e8edf4;background:#f6f9fd}.rated-capacity{color:#68778d;font-size:12px}
+	.string-data-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 	.metric-grid {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -373,11 +383,11 @@
 	/* The two header rows stick together to .cell-scroll; no clipped ancestor or guessed title height. */
 	/* Keep table-cell semantics. Flex on a <td> creates a phantom blank column in Chromium. */
 	.cell-group td:first-child{display:table-cell;gap:0}.cell-id{display:inline-flex;align-items:center;gap:8px}.cell-id small{color:inherit;font-size:9px;font-weight:500;text-transform:uppercase}
-	.string-title{gap:11px}.string-icon{width:42px;height:42px;flex-basis:42px}.title-line h2{font-size:20px;font-weight:600}.title-line>span{padding:4px 9px;font-size:13px}.string-title p{margin-top:5px;color:#596b83;font-size:14px}.overall-status{padding:7px 11px;font-size:13px;font-weight:500}.overall-status i,.meta-state i,.status-channels strong i,.legend i,.cell-group td:first-child i{width:8px;height:8px}
-	.status-panel>header{min-height:50px;padding:10px 14px}.status-panel h3{color:#30455f;font-size:16px;font-weight:600}.status-channels{padding:14px}.status-channels>div{padding:0 9px}.status-channels span{color:#596b82;font-size:13px;line-height:1.3}.status-channels strong{gap:6px;margin-top:6px;color:#56667c;font-size:14px}.status-meta{min-height:46px;padding:0 14px;color:#52637a;font-size:13px}.meta-state{gap:6px;color:#40546f}.status-note{min-height:42px;padding:9px 14px;color:#35664d;font-size:13px;line-height:1.4}
+	.string-title{gap:11px}.string-icon{width:42px;height:42px;flex-basis:42px}.title-line h2{font-size:20px;font-weight:600}.title-line>span{padding:4px 9px;font-size:13px}.string-title p{margin-top:5px;color:#596b83;font-size:14px}.overall-status{padding:7px 11px;font-size:13px;font-weight:500}.overall-status i,.meta-state i,.legend i,.cell-group td:first-child i{width:8px;height:8px}
+	.status-meta{min-height:46px;padding:0 14px;color:#52637a;font-size:13px}.meta-state{gap:6px;color:#40546f}.status-note{min-height:42px;padding:9px 14px;color:#35664d;font-size:13px;line-height:1.4}
 	.chart-block>header{padding:13px 14px 0}.chart-block h3{color:#30455f;font-size:16px;font-weight:600}.chart-block header span{color:#596b82;font-size:13px}.chart-empty{height:230px;color:#596b82;font-size:14px}
-	@container(max-width:620px){.status-channels{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 0}.status-channels>div:nth-child(3){border-right:0}.status-meta{grid-template-columns:1fr 1fr;gap:7px 10px;padding-top:8px;padding-bottom:8px}.status-meta>span:last-child{grid-column:1/-1}.cell-toolbar{align-items:stretch;flex-direction:column}.tabs{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}.tabs button{min-width:0;height:auto;min-height:44px;padding:5px 7px;white-space:normal;overflow-wrap:anywhere}.cell-columns{grid-template-columns:1fr}}
-	@container(max-width:470px){.status-panel>header,.string-data>header{flex-wrap:wrap}.overall-status{max-width:100%;white-space:normal}.status-meta{grid-template-columns:minmax(0,1fr)}.status-meta>span{min-width:0}.status-meta>span:last-child{grid-column:auto}.tabs{grid-template-columns:1fr}.tabs button{font-size:12px}}
+	@container(max-width:620px){.status-meta{grid-template-columns:1fr 1fr;gap:7px 10px;padding-top:8px;padding-bottom:8px}.status-meta>span:last-child{grid-column:1/-1}.cell-toolbar{align-items:stretch;flex-direction:column}.tabs{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}.tabs button{min-width:0;height:auto;min-height:44px;padding:5px 7px;white-space:normal;overflow-wrap:anywhere}.cell-columns{grid-template-columns:1fr}}
+	@container(max-width:470px){.string-data>header{flex-wrap:wrap}.overall-status{max-width:100%;white-space:normal}.status-meta{grid-template-columns:minmax(0,1fr)}.status-meta>span{min-width:0}.status-meta>span:last-child{grid-column:auto}.tabs{grid-template-columns:1fr}.tabs button{font-size:12px}}
 	@media(max-width:680px){.cell-columns{grid-template-columns:1fr}.cell-scroll{max-height:280px}}
 	button.overall-status{border:0;font-family:inherit;cursor:pointer;text-align:left}button.overall-status:hover{background:#ffe4e1}button.overall-status:focus-visible{outline:2px solid #2653ba;outline-offset:3px}
 	.overall-status.unknown{color:#806127;background:#fff9eb}.overall-status.unknown i,.cell-group tr.unknown td:first-child i{background:#d9a441}.cell-group tr.unknown td{color:#806127;background:#fffdf5}

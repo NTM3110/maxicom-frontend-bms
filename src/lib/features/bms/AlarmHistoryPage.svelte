@@ -2,6 +2,7 @@
     import { onMount } from 'svelte';
     import AlarmModuleList from './AlarmModuleList.svelte';
     import { occurrenceModuleIndices } from '$lib/services/bms-alarm-modules';
+    import { MAX_STRING_CELLS } from '$lib/services/bms-string-limits';
     import { ChevronLeft, ChevronRight, RefreshCw } from '@lucide/svelte';
     import { clearBmsAlarmHistory, getBmsPrincipal, hasBmsSession, listBmsMonitoringAlarmPage, listBmsStrings, type BatteryString, type BmsAlarmFilters, type BmsAlarmOccurrence } from '$lib/services/bms-api';
     import { ALARM_TYPES, historyRange, historyTime, monitoringLabel } from '$lib/services/bms-monitoring-history';
@@ -49,7 +50,9 @@
     async function applyFilters() {
         try {
             const cellIndex = cell ? Number(cell) : undefined;
-            if (cellIndex !== undefined && (!Number.isInteger(cellIndex) || cellIndex < 1 || cellIndex > 200)) throw new Error('Cell must be an integer from 1 through 200.');
+            if (cellIndex !== undefined && (!Number.isInteger(cellIndex) || cellIndex < 1 || cellIndex > MAX_STRING_CELLS)) {
+                throw new Error(`Cell must be an integer from 1 through ${MAX_STRING_CELLS}.`);
+            }
             cursors = [undefined];
             await load({ includeCleared: true, ...historyRange(from, to), ...(stringKey ? { stringKey } : {}), ...(alarm ? { alarm } : {}), ...(status ? { status } : {}), ...(cellIndex !== undefined ? { cellIndex } : {}) }, 0);
         } catch (cause) { error = message(cause); }
@@ -106,7 +109,7 @@
         <label>String<select bind:value={stringKey} disabled={loading}><option value="">All strings</option>{#each strings as item}<option value={item.id}>{item.id}</option>{/each}</select></label>
         <label>Alarm type<select bind:value={alarm} disabled={loading}><option value="">All alarm types</option>{#each ALARM_TYPES as item}<option value={item}>{monitoringLabel(item)}</option>{/each}</select></label>
         <label>Status<select bind:value={status} disabled={loading}><option value="">All statuses</option><option value="ACTIVE">Open (active / clearing)</option><option value="LATCHED">Latched</option><option value="CLEARED">Cleared</option></select></label>
-        <label>Cell<input type="number" min="1" max="200" step="1" bind:value={cell} placeholder="All cells" disabled={loading} /></label>
+        <label>Cell<input type="number" min="1" max={MAX_STRING_CELLS} step="1" bind:value={cell} placeholder="All cells" disabled={loading} /></label>
         <label>Raised from (UTC+07:00)<input type="datetime-local" bind:value={from} disabled={loading} /></label>
         <label>Raised to (UTC+07:00)<input type="datetime-local" bind:value={to} disabled={loading} /></label>
         <button class="primary" type="submit" disabled={loading}><RefreshCw size={16} />{loading ? 'Loading…' : 'Apply filters'}</button>
@@ -116,10 +119,19 @@
         {#if loading}<p class="empty">Loading alarm history…</p>{:else if !loaded}<p class="empty">Alarm history is unavailable. Apply filters to retry.</p>{:else if !alarms.length}<p class="empty">No alarm occurrences match these filters.</p>{/if}
         {#key detailsVersion}
         {#each alarms as item (item.id)}
+            {@const transitions = [...item.transitions].sort((a, b) =>
+                (Date.parse(a.transitionedAt ?? '') || 0) - (Date.parse(b.transitionedAt ?? '') || 0) || a.id - b.id)}
+            {@const lastClear = transitions.filter(transition => transition.type === 'CONDITION_CLEARED').at(-1)}
             <article class:condition-active={item.conditionActive}>
                 <div class="occurrence-heading"><div><span class="status" class:active={item.conditionActive}>{item.clearedAt ? 'CLEARED' : item.conditionActive ? 'ACTIVE (last saved)' : item.status === 'LATCHED' ? 'LATCHED' : 'CLEARING'}</span><h3>{monitoringLabel(item.alarm)}</h3><span class="subject">{item.stringKey} · {item.cellIndex ? `Cell ${item.cellIndex}` : item.subjectKey} · #{item.id}</span></div><time>{historyTime(item.raisedAt)}</time></div>
                 {#if item.alarm === 'SENSOR_MODULE_FAILURE'}<AlarmModuleList indices={occurrenceModuleIndices(item)} />{/if}
-                <dl class="summary"><div><dt>Observed at raise</dt><dd>{number(item.triggerObservedValue, item.unit)}</dd></div><div><dt>Threshold at raise</dt><dd>{number(item.triggerThresholdValue, item.unit)}</dd></div><div><dt>Condition cleared</dt><dd>{historyTime(item.conditionClearedAt)}</dd></div><div><dt>Occurrence closed</dt><dd>{historyTime(item.clearedAt)}</dd></div></dl>
+                <dl class="summary">
+                    <div><dt>Observed at raise</dt><dd>{number(item.triggerObservedValue, item.unit)}</dd></div>
+                    <div><dt>Threshold at raise</dt><dd>{number(item.triggerThresholdValue, item.unit)}</dd></div>
+                    <div><dt>Threshold at last clear</dt><dd>{number(lastClear?.thresholdValue, item.unit)}</dd></div>
+                    <div><dt>Condition cleared</dt><dd>{historyTime(item.conditionClearedAt)}</dd></div>
+                    <div><dt>Occurrence closed</dt><dd>{historyTime(item.clearedAt)}</dd></div>
+                </dl>
                 <details><summary>Details and transitions ({item.transitions.length})</summary>
                     {#if item.alarm === 'SENSOR_MODULE_FAILURE'}
                         <AlarmModuleList indices={item.triggerAffectedCellIndices?.length ? item.triggerAffectedCellIndices : item.cellIndex ? [item.cellIndex] : []} label="Modules at raise" />
@@ -133,7 +145,22 @@
                             </div>
                         {/if}
                         <div><dt>Trigger reason</dt><dd>{item.triggerReason ?? '—'}</dd></div><div><dt>Trigger policy version</dt><dd>{item.triggerPolicyVersion ?? '—'}</dd></div><div><dt>Lifecycle policy version</dt><dd>{item.policyVersion}</dd></div><div><dt>Confirmation / clear</dt><dd>{item.raiseSamples} / {item.clearSamples} samples</dd></div><div><dt>Hysteresis</dt><dd>{number(item.hysteresisValue)} {item.hysteresisUnit}</dd></div><div><dt>Measurement time</dt><dd>{historyTime(item.triggerCapturedAt)}</dd></div>{#if item.activeCalibration?.calibrationEventId}<div><dt>Calibration event</dt><dd>#{item.activeCalibration.calibrationEventId}{#if item.activeCalibration.calibrationStageId} · stage #{item.activeCalibration.calibrationStageId}{/if}{#if item.activeCalibration.calibrationProcessId} · process #{item.activeCalibration.calibrationProcessId}{/if}{#if item.activeCalibration.processAttemptNumber != null} · attempt {item.activeCalibration.processAttemptNumber}{/if}</dd></div>{/if}{#if item.acknowledgedAt}<div><dt>Legacy acknowledgement</dt><dd>{historyTime(item.acknowledgedAt)} · {item.acknowledgedBy ?? '—'}</dd></div>{/if}</dl>
-                    {#if item.transitions.length}<ol class="transitions">{#each [...item.transitions].sort((a,b) => (a.transitionedAt ?? '').localeCompare(b.transitionedAt ?? '') || a.id - b.id) as transition}<li><div><strong>{monitoringLabel(transition.type)}</strong><time>{historyTime(transition.transitionedAt)}</time><span>{transition.actor ?? 'System'}</span></div><p>{transition.reason ?? '—'}</p>{#if item.alarm === 'SENSOR_MODULE_FAILURE'}<AlarmModuleList indices={transition.affectedCellIndices} label="Modules in this transition" />{/if}<small>Observed {number(transition.observedValue)} · threshold {number(transition.thresholdValue)}</small></li>{/each}</ol>{:else}<p class="note">No transition is available.</p>{/if}
+                    {#if transitions.length}
+                        <ol class="transitions">
+                            {#each transitions as transition (transition.id)}
+                                <li>
+                                    <div><strong>{monitoringLabel(transition.type)}</strong><time>{historyTime(transition.transitionedAt)}</time><span>{transition.actor ?? 'System'}</span></div>
+                                    <p>{transition.reason ?? '—'}</p>
+                                    {#if item.alarm === 'SENSOR_MODULE_FAILURE'}<AlarmModuleList indices={transition.affectedCellIndices} label="Modules in this transition" />{/if}
+                                    {#if transition.observedValue != null || transition.thresholdValue != null}
+                                        <small>Observed {number(transition.observedValue, item.unit)} · threshold {number(transition.thresholdValue, item.unit)}</small>
+                                    {/if}
+                                </li>
+                            {/each}
+                        </ol>
+                    {:else}
+                        <p class="note">No transition is available.</p>
+                    {/if}
                 </details>
             </article>
         {/each}
@@ -143,6 +170,7 @@
 </section>
 
 <style>
+    @media(min-width:851px){.page .summary{grid-template-columns:repeat(5,minmax(0,1fr))}}
     .page-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
     .page-heading p { margin: 7px 0; color: #718096; font-size: 14px; line-height: 1.5; }
     .danger { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-height: 38px; padding: 8px 12px; border: 1px solid #efcbc6; border-radius: 7px; color: #b42318; background: #fff5f4; font: inherit; font-size: 13px; cursor: pointer; }

@@ -298,6 +298,7 @@ export async function downloadMeasurementHistory(filters: MeasurementExportFilte
 }
 
 export function monitoringLabel(value: string): string {
+    if (value === 'LIVE_AVERAGE') return 'Live cell average';
     return value.toLowerCase().split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 export function historyTime(value: string | null): string {

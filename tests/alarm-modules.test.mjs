@@ -10,13 +10,14 @@ function compile(path, require = () => ({}), globals = {}) {
     runInNewContext(outputText, { exports, require, ...globals });
     return exports;
 }
-const modules = compile('../src/lib/services/bms-alarm-modules.ts');
+const limits = compile('../src/lib/services/bms-string-limits.ts');
+const modules = compile('../src/lib/services/bms-alarm-modules.ts', name => name.endsWith('/bms-string-limits') ? limits : {});
 test('module lists compact 110 modules without losing exact membership or mutating backend input', () => {
     const input = [5, 3, 2, 1, 3, 10, 11];
     assert.equal(modules.moduleRanges(input), '1–3, 5, 10–11');
     assert.deepEqual(input, [5, 3, 2, 1, 3, 10, 11]);
     assert.equal(modules.moduleRanges(Array.from({ length: 110 }, (_, i) => i + 1)), '1–110');
-    assert.deepEqual(Array.from(modules.decodeModuleIndices([0, -1, 201, '2', 1.5, NaN, 2, 1, 2, 111, 200])), [1, 2, 111, 200]);
+    assert.deepEqual(Array.from(modules.decodeModuleIndices([0, -1, 301, '2', 1.5, NaN, 2, 1, 2, 168, 205, 300])), [1, 2, 168, 205, 300]);
 });
 test('legacy per-cell occurrence remains readable when backend lists are missing', () => {
     assert.deepEqual(Array.from(modules.occurrenceModuleIndices({ cellIndex: 31 })), [31]);
@@ -70,6 +71,60 @@ test('clear-history RPC confirms global physical deletion and returns three serv
     assert.equal(value.deletedTransitionCount, 75);
     assert.equal(value.deletedEmailCount, 3);
     assert.deepEqual(Object.keys(value).sort(), ['deletedCount', 'deletedEmailCount', 'deletedTransitionCount']);
+});
+
+test('alarm history decodes distinct raise and condition-clear threshold evidence', async () => {
+    const f = fixture();
+    const result = f.api.listBmsMonitoringAlarmPage({ includeCleared: true });
+    await new Promise(resolve => setImmediate(resolve));
+    f.respond(f.requests[0], { alarms: [
+        { id: 1, alarm: 'BATTERY_VOLTAGE_HIGH', unit: 'V', triggerObservedValue: 240.8,
+            triggerThresholdValue: 210, transitions: [
+                { id: 1, type: 'RAISED', observedValue: 240.8, thresholdValue: 210 },
+                { id: 2, type: 'CONDITION_CLEARED', observedValue: 240.8, thresholdValue: 242 }
+            ] },
+        { id: 2, alarm: 'BATTERY_VOLTAGE_HIGH', triggerThresholdValue: 210, transitions: [
+            { id: 3, type: 'CONDITION_CLEARED' }
+        ] }
+    ] });
+    const { alarms: [current, legacy] } = await result;
+    assert.equal(current.triggerObservedValue, 240.8);
+    assert.equal(current.triggerThresholdValue, 210);
+    assert.equal(current.transitions[1].type, 'CONDITION_CLEARED');
+    assert.equal(current.transitions[1].thresholdValue, 242);
+    assert.equal(current.transitions[1].observedValue, 240.8);
+    assert.equal(legacy.transitions[0].thresholdValue, null);
+});
+
+test('monitoring telemetry exposes a valid live IR reference when supplied by the backend', async () => {
+    for (const [raw, expected] of [[165.5, 165.5], [undefined, null], ['165.5', null], [0, null]]) {
+        const f = fixture();
+        const result = f.api.getBmsStringTelemetry(1);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(f.requests[0].method, 'bms.strings.getData');
+        f.respond(f.requests[0], { monitoring: { stringKey: 'str1', liveResistanceAlarmReferenceUohm: raw } });
+        assert.equal((await result).monitoring.liveResistanceAlarmReferenceUohm, expected);
+    }
+});
+
+test('live telemetry keeps the signed offset-adjusted TC current separate from normalized current', async () => {
+    for (const [tcCurrentA, stringCurrent, snapshotStale, expected] of [
+        [0.4, -0.4, false, 0.4], [-0.1, 0.1, false, -0.1], [0, 0, false, 0],
+        [undefined, -0.4, false, null], [null, -0.4, false, null], ['0.4', -0.4, false, null],
+        [false, -0.4, false, null], [0.4, -0.4, true, null]
+    ]) {
+        const f = fixture();
+        const result = f.api.getBmsStringTelemetry(1);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(f.requests[0].method, 'bms.strings.getData');
+        f.respond(f.requests[0], {
+            stringData: { tcCurrentA, stringCurrent },
+            calculationStatus: { snapshotStale }
+        });
+        const { summary } = await result;
+        assert.equal(summary.tcCurrentA, expected);
+        assert.equal(summary.stringCurrent, snapshotStale ? null : stringCurrent);
+    }
 });
 
 test('zero deletion counts are a valid confirmed no-op', async () => {

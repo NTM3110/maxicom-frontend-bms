@@ -14,6 +14,7 @@ import {
 	ShieldCheck,
 	SlidersHorizontal,
 	Server,
+	TableProperties,
 	UserRound,
 	Wrench
 } from '@lucide/svelte';
@@ -32,6 +33,7 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 		label: 'MONITORING & OPERATIONS',
 		items: [
 			{ id: 'health-monitor_bms', label: 'Battery Monitoring', icon: CircleGauge },
+			{ id: 'measurement-history', label: 'Measurement History', icon: TableProperties },
 			{ id: 'health-monitor_hybrid', label: 'Health Monitor', icon: Activity },
 			{ id: 'hybrid-controller', label: 'Hybrid Controller', icon: SlidersHorizontal },
 			{ id: 'calibration', label: 'Calibration Event', icon: ChartNoAxesCombined },
@@ -54,6 +56,7 @@ export const navigationGroups: { label?: string; items: NavigationItem[] }[] = [
 		items: [
 			{ id: 'serial-tcp', label: 'Serial & TCP', icon: Cable },
 			{ id: 'modbus-server', label: 'Modbus Server', icon: Server },
+			{ id: 'iec104-server', label: 'IEC 104 Server', icon: Server },
 			{ id: 'io-module', label: 'I/O Module', icon: CircuitBoard },
 			{ id: 'network', label: 'Network', icon: Network },
 			{ id: 'vpn', label: 'VPN', icon: ShieldCheck }

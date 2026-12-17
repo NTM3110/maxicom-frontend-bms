@@ -14,7 +14,14 @@
 	const tabs:[typeof tab,string][]= [['system','System'],['data','Data cleanup'],['wifi','WiFi'],['ir','IR Test'],['tc','Calibrate TC'],['address','Module Address']];
 	let isAdmin = $state(false), restartingKiosk = $state(false), restartError = $state('');
 	let restartDialog = $state<HTMLDialogElement>();
-	let tab=$state<'system'|'data'|'wifi'|'ir'|'tc'|'address'>('system'),notice=$state(''),error=$state(''),busy=$state(false);let fileInput=$state<HTMLInputElement>();let wifi=$state<WifiStatus|null>(null),networks=$state<WifiNetwork[]>([]),passwordNetwork=$state<WifiNetwork|null>(null),wifiPassword=$state('');let strings=$state<MaintenanceString[]>([]),ports=$state<BmsSerialPort[]>([]),bridgeId=$state(''),tc=$state<TcTaskStatus|null>(null),tcRange=$state(5000),tcCalibration=$state(0);let address=$state<AddressTaskStatus|null>(null),moduleType=$state<'TA'|'TC'>('TA'),oldId=$state(1),newId=$state(1);
+	let tab=$state<'system'|'data'|'wifi'|'ir'|'tc'|'address'>('system'),notice=$state(''),error=$state(''),busy=$state(false);let fileInput=$state<HTMLInputElement>();let wifi=$state<WifiStatus|null>(null),networks=$state<WifiNetwork[]>([]),passwordNetwork=$state<WifiNetwork|null>(null),wifiPassword=$state('');let strings=$state<MaintenanceString[]>([]),ports=$state<BmsSerialPort[]>([]),bridgeId=$state(''),tc=$state<TcTaskStatus|null>(null);let address=$state<AddressTaskStatus|null>(null),moduleType=$state<'TA'|'TC'>('TA'),oldId=$state(1),newId=$state(1);
+	const tcSettingsKey = 'bms.maintenance.tc-settings';
+	let tcSettingsReady = $state(false);
+	let tcBridgeId = $state('');
+	let tcRange = $state<number | undefined>(500);
+	let selectedTcPort = $derived(ports.find(port => port.id === tcBridgeId));
+	const tcResult = $derived(tc?.bridgeId === tcBridgeId && tc?.type?.startsWith('tc-') ? tc : null);
+	const rangeAmps = $derived(tcResult?.transformerRangeAmps ?? (tcResult?.transformerRange == null ? null : tcResult.transformerRange / 10));
 	const irSessionIds = [1, 2] as const;
 	const irSettingsKey = 'bms.maintenance.ir-settings';
 	let irSettingsReady = $state(false);
@@ -72,6 +79,31 @@
 		}
 	});
 
+	function tcRangeRegister(amperes: unknown) {
+		if (typeof amperes !== 'number') return undefined;
+		const raw = Math.round(amperes * 10);
+		return raw >= 0 && raw <= 65535 && amperes === raw / 10 ? raw : undefined;
+	}
+
+	function restoreTcSettings() {
+		try {
+			const saved = JSON.parse(localStorage.getItem(tcSettingsKey) ?? 'null');
+			if (['', 'modbus0', 'modbus1', 'modbus2'].includes(saved?.bridgeId)) tcBridgeId = saved.bridgeId;
+			if (tcRangeRegister(saved?.rangeAmps) !== undefined) tcRange = saved.rangeAmps;
+		} catch {
+			// The page can still use defaults if browser storage is unavailable.
+		}
+	}
+
+	$effect(() => {
+		if (!tcSettingsReady) return;
+		const saved = { bridgeId: tcBridgeId, rangeAmps: tcRange };
+		try {
+			localStorage.setItem(tcSettingsKey, JSON.stringify(saved));
+		} catch {
+			// Keep the current settings in memory if the browser blocks storage.
+		}
+	});
 
 	onMount(()=>{if(!hasBmsSession())return;void load();const timer=setInterval(()=>{void statuses()},2000);return()=>clearInterval(timer)});
 	$effect(()=>{tab;untrack(() => void statuses())});
@@ -86,6 +118,7 @@
 			[strings, ports] = await Promise.all([listMaintenanceStrings(), listBmsSerialPorts()]);
 			ports = ports.filter(port => ['modbus0', 'modbus1', 'modbus2'].includes(port.id));
 			bridgeId = ports[0]?.id ?? '';
+			tcBridgeId = bridgeId;
 			irSessions[1].bridgeId = bridgeId;
 			irSessions[2].bridgeId = ports.find(port => port.port !== ports[0]?.port)?.id ?? '';
 			selectString(strings[0]?.stringIndex ?? 1);
@@ -94,6 +127,8 @@
 		} finally {
 			restoreIrSettings();
 			irSettingsReady = true;
+			restoreTcSettings();
+			tcSettingsReady = true;
 		}
 		await statuses();
 	}
@@ -181,7 +216,22 @@
 	async function stopTask() {
 		await run(() => stopMaintenanceTask(), 'Stop requested.');
 	}
-	async function startTc(action:'read-range'|'write-range'|'read-current'|'calibrate'){const value=action==='write-range'?Number(tcRange):action==='calibrate'?Number(tcCalibration):undefined;if(value!==undefined&&!Number.isInteger(value)){error='TC value must be a whole number.';return}if(action==='write-range'&&(value!<0||value!>65535)){error='Transformer range must be between 0 and 65535.';return}if(action==='calibrate'&&(value!<-32767||value!>32767)){error='Calibration adjustment must be between -32767 and 32767.';return}await run(()=>startTcTask(action,bridgeId,value),'TC maintenance started; polling is temporarily paused.')}
+	async function startTc(action: 'read-range' | 'write-range' | 'read-current') {
+		const port = selectedTcPort;
+		if (!port) {
+			error = 'Select an available serial port for TC maintenance.';
+			return;
+		}
+		let value: number | undefined;
+		if (action === 'write-range') {
+			value = tcRangeRegister(tcRange);
+			if (value === undefined) {
+				error = 'Transformer range must be between 0 and 6553.5 A in steps of 0.1 A.';
+				return;
+			}
+		}
+		await run(() => startTcTask(action, port.id, value), 'TC maintenance started; polling is temporarily paused.');
+	}
 	function selectModuleType(value:'TA'|'TC'){moduleType=value;oldId=value==='TC'?206:(irSessions[1].start??1);newId=oldId}
 	async function changeAddress(){const from=Number(oldId),to=Number(newId);if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||from>247||to<1||to>247||from===to){error='Old and new module IDs must be different whole numbers from 1 to 247.';return}if(!confirm(`Change ${moduleType} module address ${from} → ${to} on ${portLabel(bridgeId)}? This changes the physical module only. BMS polling configuration will not change.`))return;await run(async()=>{address=await startAddressChangeTask(bridgeId,moduleType,from,to)},'Address change started; wait for verified result below. BMS polling configuration remains unchanged.')}
 	const portLabel=(id:string)=>`PORT${Number(id.replace('modbus',''))+1}`;
@@ -201,7 +251,8 @@
 			{/each}
 		</div>
 		<div class="form-grid"><label>Serial port<select bind:value={irForm.bridgeId} disabled={irForm.status?.running || busy}><option value="" disabled>Select a serial port</option>{#if irForm.bridgeId && !selectedIrPort}<option value={irForm.bridgeId} disabled>{portLabel(irForm.bridgeId)} · Unavailable</option>{/if}{#each ports as port}<option value={port.id} disabled={portBusy(port)}>{portLabel(port.id)}{portBusy(port) ? ' · In use' : ''}</option>{/each}</select></label><label>Start ID<input type="number" min="1" max="247" bind:value={irForm.start}/></label><label>End ID<input type="number" min="1" max="247" bind:value={irForm.end}/></label><label>Scan loops<input type="number" min="1" max="10" step="1" bind:value={irForm.loops}/></label><label>Response timeout (ms)<input type="number" min="10" max="10000" step="1" bind:value={irForm.timeout}/></label><label>Extra rest after each read (ms)<input type="number" min="0" max="20000" step="1" bind:value={irForm.rest}/></label></div><Status title={ir?.bridgeId ? `IR task on ${portLabel(ir.bridgeId)}` : `IR session ${irSessionId}`} state={irState} task={ir?.type} errorText={ir?.error}/>{#if irState === 'stopping'}<p class="scan-progress">Waiting for the current serial request to finish and polling to resume.</p>{/if}<div class="result-grid"><Result label="Activated IR" value={ids(ir?.activatedIds)}/><Result label="Not Activated IR" value={ids(ir?.notActivatedIds)}/><Result label="Active TA" value={ids(ir?.activeIds)}/><Result label={ir?.type==='ir-scan'?'Missing TA (all loops)':'Missing TA'} value={ids(ir?.missingIds)}/>{#if ir?.type==='ir-scan'}<Result label="Intermittent TA" value={ids(ir?.intermittentIds)}/>{/if}</div>{#if ir?.type==='ir-scan'}<p class="scan-progress">Loop {ir.currentLoop??0} / {ir.scanLoops??irForm.loops}. Missing TA means no successful read in any completed loop.</p>{#each ir.scanResults??[] as result}<div class="scan-loop"><strong>Loop {result.loop}</strong><span>Responded: {ids(result.activeIds)}</span><span>Failed: {ids(result.missingIds)}</span></div>{/each}{/if}<Log value={ir?.output}/></div><footer><button class="primary" disabled={!irStatusesReady || !selectedIrPort || busy || irForm.status?.running || selectedIrPortBusy} onclick={()=>startIr('activate')}>Activate IR</button><button class="secondary" disabled={!irStatusesReady || !selectedIrPort || busy || irForm.status?.running || selectedIrPortBusy} onclick={()=>startIr('scan')}>Scan Missing TA</button><button class="danger" disabled={!ir?.running || irState === 'stopping' || busy} onclick={stopIr}><Square size={15}/>Stop</button></footer></section>
-	{:else if tab==='tc'}<section class="panel"><PanelHead icon={Settings2} title="Calibrate TC" text="Fixed TC module 206: range 400015, calibration 400016 and current 400004."/><div class="body"><div class="form-grid"><label>Serial port<select bind:value={bridgeId}>{#each ports as port}<option value={port.id}>{portLabel(port.id)}</option>{/each}</select></label><label>Transformer Range<input type="number" min="0" max="65535" bind:value={tcRange}/></label><label>Calibration Adjustment<input type="number" min="-32767" max="32767" bind:value={tcCalibration}/></label><label>Module ID<input value="206" disabled/></label></div><Status title="TC task status" state={tc?.state??'idle'} task={tc?.type} errorText={tc?.error}/><div class="result-grid"><Result label="Transformer Range" value={tc?.transformerRange??'—'}/><Result label="Calibration" value={tc?.calibrationSigned??'—'}/><Result label="Latest Current" value={tc?.latestCurrentAmps===null||tc?.latestCurrentAmps===undefined?'—':`${tc.latestCurrentAmps.toFixed(3)} A`}/><Result label="Current Samples" value={`${tc?.successfulCurrentSamples??0} / 20`}/></div><Log value={tc?.output}/></div><footer><button class="secondary" disabled={!bridgeId||busy} onclick={()=>startTc('read-range')}>Read Range</button><button class="secondary" disabled={!bridgeId||busy} onclick={()=>startTc('write-range')}>Write Range</button><button class="primary" disabled={!bridgeId||busy} onclick={()=>startTc('read-current')}>Read Current 20s</button><button class="primary" disabled={!bridgeId||busy} onclick={()=>startTc('calibrate')}>Calibrate TC</button><button class="danger" disabled={!tc?.running} onclick={stopTask}>Stop</button></footer></section>
+	{:else if tab==='tc' && hasBmsSession() && !tcSettingsReady}<p>Loading TC settings…</p>
+	{:else if tab==='tc'}<section class="panel"><PanelHead icon={Settings2} title="Calibrate TC" text="Read TC current samples and configure the transformer range on module 206."/><div class="body"><div class="form-grid"><label>Serial port<select bind:value={tcBridgeId} disabled={busy}><option value="" disabled>Select a serial port</option>{#if tcBridgeId && !selectedTcPort}<option value={tcBridgeId} disabled>{portLabel(tcBridgeId)} · Unavailable</option>{/if}{#each ports as port}<option value={port.id}>{portLabel(port.id)}</option>{/each}</select></label><label>Transformer Range (A)<input type="number" min="0" max="6553.5" step="0.1" bind:value={tcRange}/></label><label>Module ID<input value="206" disabled/></label></div><Status title="TC task status" state={tcResult?.state??'idle'} task={tcResult?.type} errorText={tcResult?.error}/><div class="result-grid"><Result label="Transformer Range" value={rangeAmps==null?'—':`${rangeAmps.toFixed(1)} A`}/><Result label="Latest Current" value={tcResult?.latestCurrentAmps===null||tcResult?.latestCurrentAmps===undefined?'—':`${tcResult.latestCurrentAmps.toFixed(1)} A`}/><Result label="Current Samples" value={`${tcResult?.successfulCurrentSamples??0} / 20`}/></div><Log value={tcResult?.output}/></div><footer><button class="secondary" disabled={!selectedTcPort||busy} onclick={()=>startTc('read-range')}>Read Range</button><button class="secondary" disabled={!selectedTcPort||busy} onclick={()=>startTc('write-range')}>Write Range</button><button class="primary" disabled={!selectedTcPort||busy} onclick={()=>startTc('read-current')}>Read Current 20s</button><button class="danger" disabled={!tc?.running} onclick={stopTask}>Stop</button></footer></section>
 	{:else if tab==='address'}<section class="panel"><PanelHead icon={Settings2} title="Change TA / TC module address" text="Change a physical Modbus RTU module ID on the selected serial port."/><div class="body"><p class="address-warning">This changes the module only. BMS polling configuration is not updated. A module changed away from its configured ID may disappear from monitoring until polling is configured to match or its original ID is restored. TC polling currently uses ID 206.</p><div class="form-grid"><label>Serial port<select bind:value={bridgeId}>{#each ports as port}<option value={port.id}>{portLabel(port.id)}</option>{/each}</select></label><label>Module type<select value={moduleType} onchange={e=>selectModuleType(e.currentTarget.value as 'TA'|'TC')}><option value="TA">TA cell module</option><option value="TC">TC string module</option></select></label><label>Current module ID<input type="number" min="1" max="247" bind:value={oldId}/></label><label>New module ID<input type="number" min="1" max="247" bind:value={newId}/></label></div><Status title="Address change status" state={address?.state??'idle'} task={address?.type} errorText={address?.error}/><div class="result-grid"><Result label="Phase" value={address?.phase??'—'}/><Result label="Verification" value={address?.verification??'—'}/><Result label="Old → New" value={address?.oldId&&address?.newId?`${address.oldId} → ${address.newId}`:'—'}/><Result label="Serial bridge" value={address?.bridgeId??'—'}/></div><Log value={address?.output}/></div><footer><button class="primary" disabled={!bridgeId||busy||address?.running} onclick={changeAddress}>Change module address</button><button class="danger" disabled={!address?.running} onclick={stopTask}><Square size={15}/>Stop</button></footer></section>
 	{/if}</section>
 {#if passwordNetwork}<div class="backdrop" onclick={()=>passwordNetwork=null}><dialog open onclick={e=>e.stopPropagation()}><h3>Connect to {passwordNetwork.ssid}</h3><label>Password<input type="password" bind:value={wifiPassword}/></label><footer><button class="secondary" onclick={()=>passwordNetwork=null}>Cancel</button><button class="primary" onclick={()=>connect(passwordNetwork!,wifiPassword)}>Connect</button></footer></dialog></div>{/if}

@@ -1,9 +1,10 @@
 import type { BmsAlarmOccurrence } from './bms-api';
+import { MAX_STRING_CELLS } from './bms-string-limits';
 
 /** Ignore malformed module IDs while accepting older API responses without lists. */
 export function decodeModuleIndices(value: unknown): number[] {
     return Array.isArray(value) ? [...new Set(value.filter((item): item is number =>
-        typeof item === 'number' && Number.isInteger(item) && item >= 1 && item <= 200))].sort((a, b) => a - b) : [];
+        typeof item === 'number' && Number.isInteger(item) && item >= 1 && item <= MAX_STRING_CELLS))].sort((a, b) => a - b) : [];
 }
 
 export function occurrenceModuleIndices(occurrence: Pick<BmsAlarmOccurrence, 'cellIndex' | 'affectedCellIndices'>): number[] {

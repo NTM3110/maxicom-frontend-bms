@@ -10,10 +10,12 @@
     "defaultItem": "health-monitor_bms",
     "enabledItems": [
       "health-monitor_bms",
+      "measurement-history",
       "battery-strings",
       "assets",
       "serial-tcp",
       "modbus-server",
+      "iec104-server",
       "io-module",
       "network",
       "ntp-server",

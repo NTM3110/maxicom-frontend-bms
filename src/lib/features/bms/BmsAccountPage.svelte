@@ -1,3 +1,108 @@
-<script lang="ts">import{KeyRound,Save}from'@lucide/svelte';import Password from'./PasswordField.svelte';import{changeBmsPassword,hasBmsSession}from'$lib/services/bms-api';let form=$state({oldPassword:'',newPassword:'',confirmPassword:''});let show=$state({old:false,new:false,confirm:false});let saving=$state(false);let error=$state('');let notice=$state('');async function submit(){error='';if(!form.oldPassword.trim()){error='Old password is required.';return}if(form.newPassword.length<12){error='New password must be at least 12 characters.';return}if(form.newPassword!==form.confirmPassword){error='Passwords do not match.';return}saving=true;try{if(hasBmsSession())await changeBmsPassword(form.oldPassword,form.newPassword);notice=hasBmsSession()?'Password changed. Please sign in again.':'Password payload is valid; authenticate to submit it.';form={oldPassword:'',newPassword:'',confirmPassword:''}}catch(e){error=e instanceof Error?e.message:'Failed to change password.'}finally{saving=false}}</script>
-<section class="page"><div class="head"><h2><KeyRound size={23}/>Account Settings</h2><p>Change Administrator Password</p></div>{#if notice}<div class="notice">{notice}</div>{/if}{#if error}<div class="error">{error}</div>{/if}<section class="card"><h3>Change password</h3><form onsubmit={(e)=>{e.preventDefault();submit()}}><Password label="Old password" bind:value={form.oldPassword} bind:visible={show.old}/><Password label="New password" bind:value={form.newPassword} bind:visible={show.new}/><Password label="Confirm new password" bind:value={form.confirmPassword} bind:visible={show.confirm}/><button type="submit" disabled={saving}><Save size={16}/>{saving?'Saving…':'Save Changes'}</button></form></section></section>
-<style>.head h2{display:flex;align-items:center;gap:9px;margin:0;color:#172b4d;font-size:24px;font-weight:500}.head p{margin:7px 0 19px;color:#718096;font-size:16px}.card{max-width:610px;overflow:hidden;border:1px solid #e1e7f0;border-radius:11px;background:#fff}.card h3{margin:0;padding:16px 19px;border-bottom:1px solid #edf0f4;color:#31415c;font-size:16px;font-weight:500}form{display:grid;gap:16px;padding:19px}label{display:grid;gap:6px;color:#536078;font-size:13px}label div{position:relative}input{width:100%;height:40px;padding:0 42px 0 11px;border:1px solid #d7dfeb;border-radius:7px;color:#273853;font:inherit}label button{position:absolute;top:3px;right:3px;display:grid;width:34px;height:34px;place-items:center;border:0;color:#65738a;background:transparent;cursor:pointer}form>button{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:max-content;height:39px;padding:0 14px;border:0;border-radius:8px;color:#fff;background:#1749ad;font:inherit;cursor:pointer}.notice,.error{max-width:610px;margin-bottom:13px;padding:10px 12px;border-radius:8px;font-size:13px}.notice{color:#28784e;background:#f2fbf5;border:1px solid #cae7d5}.error{color:#b42318;background:#fff1f0;border:1px solid #f3cac6}@media(max-width:650px){form>button{width:100%}}</style>
+<script lang="ts">
+    import { KeyRound, Save } from '@lucide/svelte';
+    import { changeBmsPassword, hasBmsSession } from '$lib/services/bms-api';
+    import PasswordField from './PasswordField.svelte';
+
+    let dialog: HTMLDialogElement;
+    let dialogOpen = $state(false);
+    let oldPassword = $state('');
+    let newPassword = $state('');
+    let confirmPassword = $state('');
+    let showOld = $state(false);
+    let showNew = $state(false);
+    let showConfirm = $state(false);
+    let saving = $state(false);
+    let error = $state('');
+    let notice = $state('');
+
+    function openPasswordDialog() {
+        notice = '';
+        dialogOpen = true;
+        dialog.showModal();
+    }
+
+    function resetPasswordForm() {
+        dialogOpen = false;
+        oldPassword = '';
+        newPassword = '';
+        confirmPassword = '';
+        showOld = false;
+        showNew = false;
+        showConfirm = false;
+        error = '';
+    }
+
+    async function submit(event: SubmitEvent) {
+        event.preventDefault();
+        if (saving) return;
+        if (!oldPassword.trim()) {
+            error = 'Old password is required.';
+            return;
+        }
+        if (!newPassword.trim()) {
+            error = 'Enter a new password.';
+            return;
+        }
+        if (newPassword !== confirmPassword) {
+            error = 'Passwords do not match.';
+            return;
+        }
+        if (!hasBmsSession()) {
+            error = 'Sign in to change your password.';
+            return;
+        }
+        error = '';
+        saving = true;
+        try {
+            await changeBmsPassword(oldPassword, newPassword);
+            dialog.close();
+            notice = 'Password changed. Please sign in again.';
+        } catch (cause) {
+            error = cause instanceof Error ? cause.message : 'Failed to change password.';
+        } finally {
+            saving = false;
+        }
+    }
+</script>
+
+<section class="page" data-idle-return-blocked={dialogOpen || saving}>
+    <h2><KeyRound size={23} /> Account Settings</h2>
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+    <div class="card">
+        <button type="button" class="primary" onclick={openPasswordDialog}><KeyRound size={16} /> Change password</button>
+    </div>
+    <dialog bind:this={dialog} aria-labelledby="change-password-title" onclose={resetPasswordForm}
+        oncancel={event => { if (saving) event.preventDefault(); }}>
+        <h3 id="change-password-title">Change password</h3>
+        <form onsubmit={submit}>
+            <fieldset disabled={saving}>
+                <PasswordField label="Old password" bind:value={oldPassword} bind:visible={showOld} />
+                <PasswordField label="New password" bind:value={newPassword} bind:visible={showNew} />
+                <PasswordField label="Confirm new password" bind:value={confirmPassword} bind:visible={showConfirm} />
+            </fieldset>
+            {#if error}<p class="error" role="alert">{error}</p>{/if}
+            <div class="actions">
+                <button type="button" disabled={saving} onclick={() => dialog.close()}>Cancel</button>
+                <button type="submit" class="primary" disabled={saving}><Save size={16} /> {saving ? 'Saving…' : 'Save changes'}</button>
+            </div>
+        </form>
+    </dialog>
+</section>
+
+<style>
+    h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 18px; color: #172b4d; font-size: 24px; font-weight: 500; }
+    .card { max-width: 610px; padding: 16px 19px; border: 1px solid #e1e7f0; border-radius: 11px; background: #fff; }
+    dialog { box-sizing: border-box; width: min(520px, calc(100% - 32px)); padding: 24px; border: 1px solid #dfe6f0; border-radius: 12px; color: #40516f; box-shadow: 0 16px 48px #172b4d33; }
+    dialog::backdrop { background: #172b4d66; }
+    h3 { margin: 0; color: #172b4d; font-size: 19px; }
+    form, fieldset { display: grid; gap: 16px; }
+    form { margin-top: 18px; }
+    fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+    .actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 10px; }
+    button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 12px; color: #1749ad; border: 1px solid #c9d7ed; border-radius: 7px; background: #f5f8ff; cursor: pointer; }
+    button.primary { color: #fff; border-color: #1749ad; background: #1749ad; }
+    button:disabled { opacity: .6; cursor: default; }
+    .notice, .error { max-width: 610px; margin: 0 0 13px; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+    .notice { color: #28784e; background: #f2fbf5; border: 1px solid #cae7d5; }
+    .error { margin: 0; color: #b42318; background: #fff1f0; border: 1px solid #f3cac6; }
+</style>

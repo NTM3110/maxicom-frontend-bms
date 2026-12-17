@@ -19,6 +19,8 @@
 	}
 
 	let cellId = $state(1);
+	let firstUnusedAlarmBit = $derived(1 + Math.max(-1, ...map.alarmBits.map(alarm => alarm.bit)));
+	let hasAlarmMapping = $derived(map.alarmBits.some(alarm => alarm.bit === 13));
 	let cellBase = $derived(map.firstCellRelativeAddress == null || map.registersPerCell == null
 		? null
 		: map.firstCellRelativeAddress + (cellId - 1) * map.registersPerCell);
@@ -47,6 +49,7 @@
 		<div class="explanation">
 			<p><strong>How to read this table.</strong> Reference addresses are one-based labels. The FC4 request uses the zero-based offset shown beside them, so <code>offset = reference − 1</code>.</p>
 			<p>Each measurement occupies two consecutive 16-bit Input Registers and forms one signed 32-bit two's-complement value. The high word comes first. Convert it with <code>engineering value = signed raw ÷ scale</code>.</p>
+			<p>Battery Current reports the TC reading before software offset, with positive values for charge and negative values for discharge.</p>
 		</div>
 		<div class="table-scroll">
 			<table>
@@ -94,21 +97,19 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="note">If a validity bit is 0, ignore the matching active bit. Both masks are 0 when no monitoring frame is available; bits 12–15 are unused.</p>
-		{#if map.stringSiStateRelativeAddress && map.stringSiValidityRelativeAddress && map.configuredCellCountRelativeAddress}
-			<h4>String and collector signals</h4>
-			<div class="table-scroll"><table>
-				<thead><tr><th scope="col">Reference</th><th scope="col">FC4 offset</th><th scope="col">U16 value</th></tr></thead>
-				<tbody>
-					<tr><td>{address(map.stringSiStateRelativeAddress)}</td><td>{offset(map.stringSiStateRelativeAddress)}</td><td>Signal state bits</td></tr>
-					<tr><td>{address(map.stringSiValidityRelativeAddress)}</td><td>{offset(map.stringSiValidityRelativeAddress)}</td><td>Signal validity bits</td></tr>
-					<tr><td>{address(map.configuredCellCountRelativeAddress)}</td><td>{offset(map.configuredCellCountRelativeAddress)}</td><td>Configured cell count</td></tr>
-				</tbody>
-			</table></div>
-			<p class="note">Bits 0 and 1 are low and high string voltage. Bit 3 is high ambient temperature. Bits 2 and 4 are reserved for high current and collector faults and currently have validity 0.</p>
+		<p class="note">
+			If a validity bit is 0, ignore the matching active bit. Both masks are 0 when no monitoring frame is available.
+			{#if firstUnusedAlarmBit < 15}Bits {firstUnusedAlarmBit}–15 are unused.
+			{:else if firstUnusedAlarmBit === 15}Bit 15 is unused.{/if}
+		</p>
+		{#if hasAlarmMapping}
+			<p class="note">Bit 13 is active when any alarm selected in Alarm → Alarm Mapping is active for the string. It is valid when any selected alarm is active or every selected alarm can be evaluated. With an empty selection its validity bit is 0. Sensor/Module Failure remains a separate signal in bit 11.</p>
 		{/if}
 		{#if cellBase !== null}
 			<h4>Cell registers</h4>
+			{#if map.configuredCellCountRelativeAddress}
+				<p class="note">Configured cell count is a U16 at reference {address(map.configuredCellCountRelativeAddress)} (FC4 offset {offset(map.configuredCellCountRelativeAddress)}).</p>
+			{/if}
 			<label>Cell
 				<select bind:value={cellId}>
 					{#each Array.from({ length: map.maxCellCount ?? 1 }, (_, index) => index + 1) as id}

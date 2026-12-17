@@ -43,8 +43,7 @@
 		type CalibrationEventSummary,
 		type CalibrationProcess,
 		type CreateCalibrationEventInput,
-		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample,
-		type DischargeCurrentDirection
+		type CalibrationStage, type CalibrationCurvePointPage, type CalibrationManualEvidence, type CalibrationSample
 	} from '$lib/services/bms-api';
 
 	const DEFAULT_SIX_MONTH_DOD_PERCENT = 50;
@@ -87,7 +86,7 @@
 	let selectedCreateType = $state<CreateCalibrationEventInput['eventType']>('MONTHLY_INSPECTION');
 	let targetDodPercent = $state<number | undefined>(DEFAULT_SIX_MONTH_DOD_PERCENT);
 	let selectedString = $derived(strings.find((item) => item.stringIndex === selectedStringIndex) ?? null);
-	let currentDirection = $derived<DischargeCurrentDirection>(selectedString?.dischargeCurrentDirection ?? 'POSITIVE');
+	const currentDirection = 'NEGATIVE';
 	let currentStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === event?.currentStageId) ?? null);
 	let viewedStage = $derived(event?.stages.find((stage) => stage.calibrationStageId === viewedStageId) ?? currentStage);
 	let continueAction = $derived(event?.allowedActions.find((action) => action.actionCode === 'COMPLETE_STAGE') ?? null);
@@ -386,7 +385,7 @@
 
 	async function createDraft() {
 		if (!selectedStringIndex || mutating) return;
-		const common = { stringIndex: selectedStringIndex, currentDirection };
+		const common = { stringIndex: selectedStringIndex, currentDirection } as const;
 		let input: CreateCalibrationEventInput;
 		switch (selectedCreateType) {
 			case 'INITIAL_BASELINE':

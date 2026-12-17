@@ -1,4 +1,5 @@
 import { bmsRpc, getBmsDashboardSnapshot, type BmsDashboardItem } from './bms-api';
+import { MAX_STRING_CELLS } from './bms-string-limits';
 
 export type BmsRuntimeHealth = {
     expectedCellCount: number;
@@ -14,7 +15,7 @@ export type BmsHealthDashboardItem = BmsDashboardItem & { runtimeHealth: BmsRunt
 export function decodeRuntimeHealth(value: unknown): BmsRuntimeHealth | null {
     if (!value || typeof value !== 'object') return null;
     const health = value as Record<string, unknown>;
-    if (!Number.isInteger(health.expectedCellCount) || Number(health.expectedCellCount) < 1 || Number(health.expectedCellCount) > 200
+    if (!Number.isInteger(health.expectedCellCount) || Number(health.expectedCellCount) < 1 || Number(health.expectedCellCount) > MAX_STRING_CELLS
         || typeof health.componentsReady !== 'boolean' || typeof health.tcComponentReady !== 'boolean'
         || !Array.isArray(health.readyTaComponentIndices) || !Number.isInteger(health.availableTaCount)
         || Number(health.availableTaCount) < 0 || Number(health.availableTaCount) > Number(health.expectedCellCount)

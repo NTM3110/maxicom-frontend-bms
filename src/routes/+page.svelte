@@ -9,10 +9,12 @@
 	import AccountWorkspace from '$lib/features/system/AccountWorkspace.svelte';
 	import DischargeCalibrationPage from '$lib/features/bms/DischargeCalibrationPage.svelte';
 	import AlertsPage from '$lib/features/bms/AlertsPage.svelte';
+	import MeasurementHistoryPage from '$lib/features/bms/MeasurementHistoryPage.svelte';
 	import MaintenancePage from '$lib/features/bms/MaintenancePage.svelte';
 	import { watchIdleReturn, type IdleReturnSettings } from '$lib/services/bms-idle-return';
 	import NtpServerPage from '$lib/features/bms/NtpServerPage.svelte';
 	import BmsModbusServerPage from '$lib/features/bms/BmsModbusServerPage.svelte';
+	import BmsIec104ServerPage from '$lib/features/bms/BmsIec104ServerPage.svelte';
 	import IoModulePage from '$lib/features/connectivity/IoModulePage.svelte';
 	import SystemInfoPage from '$lib/features/system/SystemInfoPage.svelte';
 	import SerialTcpPage from '$lib/features/connectivity/SerialTcpPage.svelte';
@@ -36,7 +38,7 @@
 	let currentUser = $state<AppUser | null>(null);
 	let userMenuOpen = $state(false);
 	let calibrationStringIndex = $state(0);
-	let alertsStringKey = $state('');
+	let alarmView = $state<{ stringKey: string; tab: 'monitor' | 'mapping' }>({ stringKey: '', tab: 'monitor' });
 	let calibrationEventId = $state(0);
 	let applianceTime = $state('');
 	let idleReturn = $state<IdleReturnSettings | null>(null);
@@ -81,6 +83,7 @@
 			.filter(group => group.items.length > 0);
 	});
 	let effectiveSidebarCollapsed = $derived(sidebarCollapsed || compactViewport);
+	let alarmItem = $derived(visibleGroups.flatMap((group) => group.items).find((item) => item.id === 'alerts'));
 
 	type DeviceTimeAnchor = { instant: number; sampledAt: number; offsetMinutes: number };
 
@@ -168,7 +171,7 @@
 			monitoringStringKey = '';
 			monitoringOverviewRevision += 1;
 		}
-		if (item.id === 'alerts') alertsStringKey = '';
+		if (item.id === 'alerts') alarmView = { stringKey: '', tab: 'monitor' };
 		if (item.id === 'calibration') calibrationEventId = 0;
 		activeItem = item;
 	}
@@ -194,16 +197,22 @@
 	}
 
 	function openAlerts(stringKey: string) {
-		const item = visibleGroups.flatMap((group) => group.items).find((entry) => entry.id === 'alerts');
-		if (!item) return;
-		alertsStringKey = stringKey;
-		activeItem = item;
+		if (!alarmItem) return;
+		alarmView = { stringKey, tab: 'monitor' };
+		activeItem = alarmItem;
+	}
+
+	function openAlarmMapping() {
+		if (!alarmItem || deviceConfig?.device.product !== 'bms') return;
+		alarmView = { stringKey: '', tab: 'mapping' };
+		activeItem = alarmItem;
 	}
 
 	function handleAuthenticated(user: AppUser) {
         loginReason = '';
         currentUser = user;
         monitoringStringKey = '';
+        alarmView = { stringKey: '', tab: 'monitor' };
         bmsSessionRevision += 1;
 		if (deviceConfig?.device.product === 'bms') activeItem = getDefaultItem(deviceConfig);
     }
@@ -281,6 +290,8 @@
 			{#key bmsSessionRevision}
 			{#if activeItem.id === 'health-monitor_bms'}
 				{#key monitoringOverviewRevision}<BmsDashboardPage initialExpandedStringKey={monitoringStringKey} onOpenCalibration={openCalibration} onOpenAlerts={openAlerts} canOperate={canOperateBms} />{/key}
+			{:else if activeItem.id === 'measurement-history'}
+				<MeasurementHistoryPage />
 			{:else if activeItem.id === 'health-monitor_hybrid'}
 				<RtsStatusPage config={deviceConfig} />
 			{:else if activeItem.id === 'battery-strings'}
@@ -291,8 +302,10 @@
 				<SerialTcpPage config={deviceConfig} />
 			{:else if activeItem.id === 'modbus-server'}
 				<BmsModbusServerPage />
+			{:else if activeItem.id === 'iec104-server'}
+				<BmsIec104ServerPage canConfigure={canAdministerBms} />
 			{:else if activeItem.id === 'io-module'}
-				<IoModulePage canConfigure={canAdministerBms} />
+				<IoModulePage canConfigure={canAdministerBms} onOpenAlarmMapping={alarmItem && deviceConfig?.device.product === 'bms' ? openAlarmMapping : undefined} />
 			{:else if activeItem.id === 'network'}
 				<NetworkPage config={deviceConfig} />
 			{:else if activeItem.id === 'vpn'}
@@ -314,7 +327,9 @@
 			{:else if activeItem.id === 'assets'}
 				<AssetManagementPage canEdit={canAdministerBms} onOpenReport={openCalibrationReport} />
 			{:else if activeItem.id === 'alerts'}
-				{#key alertsStringKey}<AlertsPage initialStringKey={alertsStringKey} canConfigure={canAdministerBms} />{/key}
+				{#key `${alarmView.tab}:${alarmView.stringKey}`}
+					<AlertsPage initialStringKey={alarmView.stringKey} initialTab={alarmView.tab} canConfigure={canAdministerBms} showAlarmMapping={deviceConfig?.device.product === 'bms'} />
+				{/key}
 			{:else if activeItem.id === 'maintenance'}
 				<MaintenancePage {idleReturn} onIdleReturnSaved={(value) => idleReturn = value} />
 			{:else if activeItem.id === 'ntp-server'}

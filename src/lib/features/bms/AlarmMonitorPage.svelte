@@ -3,6 +3,7 @@
     import AlarmModuleList from './AlarmModuleList.svelte';
     import { occurrenceModuleIndices, moduleRanges } from '$lib/services/bms-alarm-modules';
     import { alarmOccurrenceEvaluation, countActiveAlarms, initialAlarmStringKey } from '$lib/services/bms-alarm-summary';
+    import { monitoringLabel } from '$lib/services/bms-monitoring-history';
     import { AlertTriangle, BellRing, RefreshCw, ShieldAlert } from '@lucide/svelte';
     import {
         getBmsStringTelemetry,
@@ -260,7 +261,7 @@
                                     {#if alarm.triggerReferenceKind || alarm.triggerReferenceValue != null}
                                         <div>
                                             <dt>Reference at raise</dt>
-                                            <dd>{number(alarm.triggerReferenceValue ?? null)}{#if alarm.triggerReferenceValue != null && alarm.unit} {alarm.unit}{/if}{#if alarm.triggerReferenceKind} · {label(alarm.triggerReferenceKind)}{/if}{#if alarm.triggerReferenceEventId != null} · Event #{alarm.triggerReferenceEventId}{/if}{#if alarm.triggerReferenceSampleId != null} · Sample #{alarm.triggerReferenceSampleId}{/if}</dd>
+                                            <dd>{number(alarm.triggerReferenceValue ?? null)}{#if alarm.triggerReferenceValue != null && alarm.unit} {alarm.unit}{/if}{#if alarm.triggerReferenceKind} · {monitoringLabel(alarm.triggerReferenceKind)}{/if}{#if alarm.triggerReferenceEventId != null} · Event #{alarm.triggerReferenceEventId}{/if}{#if alarm.triggerReferenceSampleId != null} · Sample #{alarm.triggerReferenceSampleId}{/if}</dd>
                                         </div>
                                     {/if}
                                     <div><dt>Lifecycle</dt><dd>{alarm.clearedAt ? `Auto-cleared · ${date(alarm.clearedAt)}` : alarm.conditionActive ? 'Condition active' : 'Clearing'}</dd></div>
@@ -276,13 +277,20 @@
                                     {/if}
                                     <div><span>Condition cleared</span><strong>{date(alarm.conditionClearedAt)}</strong></div>
                                     <div><span>Occurrence closed</span><strong>{date(alarm.clearedAt)}</strong></div>
-                                    <div><span>Lifecycle policy</span><strong>v{alarm.policyVersion} · raise {alarm.raiseSamples} / clear {alarm.clearSamples}</strong></div>
-                                    <div><span>Auto-clear policy</span><strong>{alarm.clearSamples} clear samples · hysteresis {alarm.hysteresisValue} {alarm.hysteresisUnit}</strong></div>
+                                    <div><span>Lifecycle policy at raise</span><strong>v{alarm.policyVersion} · raise {alarm.raiseSamples} / clear {alarm.clearSamples}</strong></div>
+                                    <div><span>Hysteresis at raise</span><strong>{alarm.hysteresisValue} {alarm.hysteresisUnit}</strong></div>
                                 </div>
                                 {#if alarm.transitions.length}
                                     <div class="transitions">
-                                        {#each alarm.transitions as transition}
-                                            <div><span>{label(transition.type)}</span><time>{date(transition.transitionedAt)}</time><small>{transition.actor ?? 'System'} · {transition.reason ?? 'No reason recorded'}</small></div>
+                                        {#each alarm.transitions as transition (transition.id)}
+                                            <div>
+                                                <span>{label(transition.type)}</span><time>{date(transition.transitionedAt)}</time>
+                                                <small>{transition.actor ?? 'System'} · {transition.reason ?? 'No reason recorded'}</small>
+                                                {#if transition.observedValue != null || transition.thresholdValue != null}
+                                                    {@const unit = alarm.unit ? ` ${alarm.unit}` : ''}
+                                                    <small>Observed {number(transition.observedValue, unit)} · threshold {number(transition.thresholdValue, unit)}</small>
+                                                {/if}
+                                            </div>
                                         {/each}
                                     </div>
                                 {/if}

@@ -78,12 +78,14 @@ function normalizeNavigationId(id: string) {
 
 export function getNavigationForConfig(config: DeviceConfig) {
 	const enabled = new Set(config.navigation.enabledItems.map(normalizeNavigationId));
+	// Existing BMS profiles exposed Measurement History through Alarm.
+	if (config.device.product === 'bms' && enabled.has('alerts')) enabled.add('measurement-history');
 	return navigationGroups
 		.map((group) => ({
 			...group,
 			items: group.items.filter((item) =>
 				enabled.has(item.id)
-				&& !(config.device.product !== 'bms' && ['modbus-server', 'io-module'].includes(item.id))
+				&& !(config.device.product !== 'bms' && ['modbus-server', 'iec104-server', 'io-module', 'measurement-history'].includes(item.id))
 				&& !(config.device.product === 'rts' && item.id === 'ntp-server')
 				&& !(config.device.product === 'bms' && group.label === 'SYSTEM' && item.id === 'system-info'))
 		}))

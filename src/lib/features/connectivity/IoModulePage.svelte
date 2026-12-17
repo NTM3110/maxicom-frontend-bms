@@ -1,16 +1,13 @@
 <script lang="ts">
-    import { Cable, Check, CircleAlert, CircuitBoard, RefreshCw, SlidersHorizontal } from '@lucide/svelte';
+    import { ArrowRight, Cable, Check, CircleAlert, CircuitBoard, RefreshCw, SlidersHorizontal } from '@lucide/svelte';
     import { onMount } from 'svelte';
     import { monitoringLabel } from '$lib/services/bms-monitoring-history';
-    import { getIoModule, saveIoConnection, saveIoControl, setIoOutput, testIoConnection, type IoConfig, type IoConnection, type IoEnvelope, type IoMode, type IoSlot } from '$lib/services/bms-io-module';
+    import { getIoModule, saveIoConnection, saveIoControl, setIoOutput, testIoConnection, type IoConfig, type IoConnection, type IoEnvelope, type IoMode } from '$lib/services/bms-io-module';
 
-    let { canConfigure = false }: { canConfigure?: boolean } = $props();
+    let { canConfigure = false, onOpenAlarmMapping }: { canConfigure?: boolean; onOpenAlarmMapping?: () => void } = $props();
     let current = $state<IoEnvelope | null>(null);
     let connectionDraft = $state<IoConnection>({ enabled: false, portName: '', unitId: 254 });
-    let slotsDraft = $state<IoSlot[]>([
-        { stringKey: null, dataAlarmTypes: [] }, { stringKey: null, dataAlarmTypes: [] }
-    ]);
-    let connectionBaseline = $state(''), controlBaseline = $state('');
+    let connectionBaseline = $state(''), controlBaseline = $state<IoMode | null>(null);
     let connectionVersion = $state(0), controlVersion = $state(0);
     let draftMode = $state<IoMode>('AUTO');
     let baselineModeVersion = $state(0);
@@ -20,14 +17,11 @@
     let manualDialog = $state<HTMLDialogElement>();
     let confirmingManual = $state(false);
     let connectionDirty = $derived(connectionBaseline !== '' && JSON.stringify(connectionDraft) !== connectionBaseline);
-    let controlDirty = $derived(controlBaseline !== '' && JSON.stringify({ mode: draftMode, slots: slotsDraft }) !== controlBaseline);
+    let controlDirty = $derived(controlBaseline !== null && draftMode !== controlBaseline);
     let dirty = $derived(connectionDirty || controlDirty);
     let disposed = false;
     let generation = 0;
 
-    function copySlots(slots: IoSlot[]): IoSlot[] {
-        return slots.map(slot => ({ ...slot, dataAlarmTypes: [...slot.dataAlarmTypes] }));
-    }
     function connectionValues(config: IoConfig): IoConnection {
         return { enabled: config.enabled, portName: config.portName, unitId: config.unitId };
     }
@@ -37,15 +31,13 @@
         connectionVersion = value.config.version;
     }
     function resetControl(value: IoEnvelope) {
-        slotsDraft = copySlots(value.config.slots);
         draftMode = value.status.mode;
-        controlBaseline = JSON.stringify({ mode: draftMode, slots: slotsDraft });
+        controlBaseline = draftMode;
         controlVersion = value.config.version;
         baselineModeVersion = value.status.modeVersion;
     }
     function apply(value: IoEnvelope, savedGroup?: 'connection' | 'control') {
         const nextConnection = JSON.stringify(connectionValues(value.config));
-        const nextControl = JSON.stringify({ mode: value.status.mode, slots: value.config.slots });
         const keepConnection = connectionDirty && savedGroup !== 'connection';
         const keepControl = controlDirty && savedGroup !== 'control';
         current = value;
@@ -56,9 +48,8 @@
             connectionVersion = value.config.version;
         }
         if (!keepControl) resetControl(value);
-        else if (savedGroup === 'connection' && nextControl === controlBaseline) {
-            // Never rebase a dirty control draft if another actor changed its
-            // mode or mappings. Its old fence must still reject that overwrite.
+        else if (savedGroup === 'connection' && value.status.modeVersion === baselineModeVersion) {
+            // The mode save carries the latest confirmed relay mappings.
             controlVersion = value.config.version;
             baselineModeVersion = value.status.modeVersion;
         }
@@ -121,15 +112,11 @@
         if (!current.config.enabled && draftMode === 'MANUAL_TEST') {
             error = 'Enable and save the connection before selecting Manual Test.'; return false;
         }
-        const [first, second] = slotsDraft;
-        if (draftMode === 'AUTO' && first.stringKey && first.stringKey === second.stringKey) {
-            error = 'Choose a different string for each output pair.'; return false;
-        }
         return true;
     }
     async function persistControl() {
-        if (!validControl()) return;
-        const settings = { mode: draftMode, slots: copySlots(slotsDraft) };
+        if (!current || !validControl()) return;
+        const settings = { mode: draftMode, slots: current.config.slots };
         const version = controlVersion, modeVersion = baselineModeVersion;
         await mutate(() => saveIoControl(settings, version, modeVersion), 'I/O Module control settings saved.', 'control');
     }
@@ -164,12 +151,6 @@
         }
         const version = current.config.version;
         await mutate(() => testIoConnection(version), '');
-    }
-    function selectAlarm(slotIndex: number, alarm: string, checked: boolean) {
-        if (!canConfigure || pending || draftMode === 'MANUAL_TEST') return;
-        const slot = slotsDraft[slotIndex];
-        slot.dataAlarmTypes = checked ? [...new Set([...slot.dataAlarmTypes, alarm])]
-            : slot.dataAlarmTypes.filter(value => value !== alarm);
     }
     async function writeOutput(channel: number, value: boolean) {
         if (!canConfigure || pending || !current?.config.enabled || current.status.mode !== 'MANUAL_TEST'
@@ -222,7 +203,7 @@
             <div class="serial-readout" aria-label="Saved serial format"><div><span>Baud rate</span><strong>{current.config.baudRate}</strong></div><div><span>Data bits</span><strong>{current.config.dataBits}</strong></div><div><span>Parity</span><strong>{{ NONE: 'None', EVEN: 'Even', ODD: 'Odd', MARK: 'Mark', SPACE: 'Space' }[current.config.parity]}</strong></div><div><span>Stop bits</span><strong>{current.config.stopBits === 'ONE' ? '1' : current.config.stopBits === 'TWO' ? '2' : '1.5'}</strong></div></div>
             <p class="hint">The saved connection's baud rate, data bits, parity and stop bits are configured in Serial &amp; TCP.</p>
             {#if canConfigure}<footer class="config-actions"><span>{connectionDirty ? 'Unsaved connection changes' : connectionNeedsApply() ? 'Save to retry the connection' : 'Connection settings saved'}</span><div><button class="secondary" type="button" onclick={cancelConnectionEdits} disabled={pending || !connectionDirty}>Cancel connection changes</button><button class="primary" type="button" onclick={saveConnection} disabled={pending || (!connectionDirty && !connectionNeedsApply())}>{pendingGroup === 'connection' ? 'Saving connection…' : 'Save connection'}</button></div></footer>{/if}
-            <p class="hint">Saving connection settings restarts I/O communication. Control settings and alarm mappings are saved separately.</p>
+            <p class="hint">Saving connection settings restarts I/O communication.</p>
             <p class="hint">Use a port dedicated to this I/O module. Ports assigned to battery strings are unavailable. Address 254 is the default for a single I/O module, or enter the module's configured individual address. Saving changes only the BMS connection settings.</p>
             {#if current.ports.length === 0}<p class="hint warning-text">Onboard port information is unavailable. Refresh to load PORT1, PORT2 and PORT3.</p>{/if}
             {#if current.status.lastError}<div class="message error" role="status">{current.status.lastError}</div>{/if}
@@ -244,21 +225,25 @@
         </section>
 
         <section class="panel">
-            <header class="panel-head"><div><h3>Control settings</h3><p>Each string has one selected-data output and one sensor-failure output.</p>{#if draftMode === 'MANUAL_TEST'}<p class="warning-text">Mapping is ignored in Manual Test. Selections are retained for Auto; no battery string is required for manual control.</p>{/if}</div></header>
+            <header class="panel-head control-settings-head">
+                <div>
+                    <h3>Control settings</h3>
+                    <p>Set the operating mode for all four relays.</p>
+                    {#if draftMode === 'MANUAL_TEST'}<p class="warning-text">Mapping is ignored in Manual Test. Selections are retained for Auto; no battery string is required for manual control.</p>{/if}
+                </div>
+                {#if onOpenAlarmMapping}
+                    <button class="secondary" type="button" onclick={onOpenAlarmMapping} disabled={pending || dirty} aria-describedby={dirty ? 'io-mapping-draft-hint' : undefined}>
+                        Alarm Mapping <ArrowRight size={16} />
+                    </button>
+                {/if}
+            </header>
+            {#if onOpenAlarmMapping && dirty}<p class="hint" id="io-mapping-draft-hint">Save or cancel your changes before opening Alarm Mapping.</p>{/if}
             <fieldset class="control-mode-config" disabled={!canConfigure || pending}>
                 <label class="control-mode-field">Control mode<select bind:value={draftMode}><option value="AUTO">Auto - follow alarm mapping</option><option value="MANUAL_TEST" disabled={!current.config.enabled}>Manual Test - direct relay control</option></select></label>
                 <p class="hint">Control mode changes apply with Save control settings. A backend restart returns the mode to Auto.</p>
                 {#if draftMode !== current.status.mode}<p class="hint warning-text">Unsaved mode selection. {current.status.mode === 'AUTO' ? 'Automatic alarm control is still active' : 'Manual Test is still active'} until you save control settings.</p>{/if}
                 {#if !current.config.enabled}<p class="hint">Enable and save the connection before selecting Manual Test.</p>{/if}
             </fieldset>
-            <div class="slot-grid">{#each slotsDraft as slot, index}<fieldset class="slot" disabled={!canConfigure || pending || draftMode === 'MANUAL_TEST'}>
-                <legend>Output pair {index + 1} · DO{index * 2 + 1} / DO{index * 2 + 2}</legend>
-                <label>Battery string<select bind:value={slot.stringKey}><option value={null}>Not assigned</option>{#each current.strings as string}<option value={string.stringKey} disabled={slotsDraft[1 - index]?.stringKey === string.stringKey}>{string.alias || string.stringKey} ({string.stringKey})</option>{/each}{#if slot.stringKey && !current.strings.some(string => string.stringKey === slot.stringKey)}<option value={slot.stringKey}>{slot.stringKey} — Not configured</option>{/if}</select></label>
-                <h4>DO{index * 2 + 1} · Data alarms</h4>
-                <p class="hint">The relay turns ON when any selected alarm is confirmed active.</p>
-                <div class="alarm-options">{#each current.dataAlarmTypes as alarm}<label><input type="checkbox" checked={slot.dataAlarmTypes.includes(alarm)} onchange={event => selectAlarm(index, alarm, event.currentTarget.checked)}/><span>{monitoringLabel(alarm)}</span></label>{/each}</div>
-                <p class="sensor-source"><CircleAlert size={15}/><span>DO{index * 2 + 2} · Sensor-module failure is always mapped separately.</span></p>
-            </fieldset>{/each}</div>
             {#if canConfigure}<footer class="config-actions"><span>{controlDirty ? 'Unsaved control settings' : 'Control settings saved'}</span><div><button class="secondary" type="button" onclick={cancelControlEdits} disabled={pending || !controlDirty}>Cancel control changes</button><button class="primary" type="button" onclick={saveControl} disabled={pending || !controlDirty}>{pendingGroup === 'control' ? 'Saving control settings…' : 'Save control settings'}</button></div></footer>{/if}
         </section>
 
@@ -301,6 +286,7 @@
     .heading p { margin: 6px 0 0; color: #718096; font-size: 14px; }
     .panel { margin-bottom: 18px; padding: 20px; border: 1px solid #e1e7f0; border-radius: 12px; background: #fff; }
     .panel-head { align-items: flex-start; margin-bottom: 18px; }
+    .control-settings-head { flex-wrap: wrap; }
     h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #263858; font-size: 17px; font-weight: 500; }
     .panel-head p, .mode-row p { margin: 6px 0 0; color: #718096; font-size: 13px; line-height: 1.5; }
     .badge { flex-shrink: 0; padding: 5px 10px; border-radius: 14px; background: #eef1f5; color: #65738b; font-size: 12px; }
@@ -337,16 +323,7 @@
     .connection-test-log time { color: #718096; }
     .connection-test-log span { white-space: pre-wrap; overflow-wrap: anywhere; }
     .test-step { font-weight: 500; }
-    .slot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-    .slot { padding: 16px; border: 1px solid #e1e7f0; border-radius: 9px; }
-    legend { padding: 0 5px; color: #31415c; font-size: 14px; font-weight: 500; }
     h4 { margin: 18px 0 6px; color: #31415c; font-size: 14px; font-weight: 500; }
-    .slot .hint { margin: 0 0 12px; }
-    .alarm-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 15px; }
-    .alarm-options label { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.5; }
-    .alarm-options input { margin: 0; }
-    .sensor-source { display: flex; align-items: flex-start; gap: 7px; margin: 17px 0 0; padding-top: 13px; border-top: 1px solid #edf0f4; color: #65738b; font-size: 12px; line-height: 1.5; }
-    .sensor-source :global(svg) { flex-shrink: 0; }
     .config-actions { margin-top: 18px; padding-top: 15px; border-top: 1px solid #edf0f4; }
     .config-actions > span { color: #7b879a; font-size: 12px; }
     .config-actions > div, .dialog-actions, .relay-buttons { display: flex; gap: 8px; }
@@ -386,6 +363,6 @@
     .dialog-actions { justify-content: flex-end; margin-top: 20px; }
     @keyframes enter { from { opacity: 0; transform: translateY(4px); } }
     @media (max-width: 1100px) { .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .output-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 720px) { .page-head, .panel-head, .mode-row, .config-actions, .connection-test-actions { align-items: flex-start; flex-direction: column; } .connection-test-log li { grid-template-columns: 85px minmax(0, 1fr); } .connection-test-log li > span:last-child { grid-column: 1 / -1; } .slot-grid { grid-template-columns: 1fr; } .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .input-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .heading p { line-height: 1.5; } }
-    @media (max-width: 420px) { .panel { padding: 15px; } .alarm-options, .output-grid { grid-template-columns: 1fr; } .serial-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); } .config-actions > div { flex-wrap: wrap; } .form-grid { grid-template-columns: 1fr; } .port-field { grid-column: auto; } .dialog-actions { flex-direction: column-reverse; } }
+    @media (max-width: 720px) { .page-head, .panel-head, .mode-row, .config-actions, .connection-test-actions { align-items: flex-start; flex-direction: column; } .connection-test-log li { grid-template-columns: 85px minmax(0, 1fr); } .connection-test-log li > span:last-child { grid-column: 1 / -1; } .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .input-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .heading p { line-height: 1.5; } }
+    @media (max-width: 420px) { .panel { padding: 15px; } .output-grid { grid-template-columns: 1fr; } .serial-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); } .config-actions > div { flex-wrap: wrap; } .form-grid { grid-template-columns: 1fr; } .port-field { grid-column: auto; } .dialog-actions { flex-direction: column-reverse; } }
 </style>

@@ -39,7 +39,7 @@
 	let journalLoading = $state(false);
 	let journalLoaded = $state(false);
 	let journalError = $state('');
-	let showRequestTrace = $state(false);
+	let isBmsAdmin = $state(false);
 	let requestTraceEnabled = $state<boolean | null>(null);
 	let requestTraceBusy = $state(false);
 	let requestTraceError = $state('');
@@ -66,8 +66,8 @@
 	function initializeBmsSettings() {
 		void loadBmsPorts();
 		void loadJournalLimits();
-		showRequestTrace = currentAppUser()?.roles?.includes('PLATFORM_ADMIN') === true;
-		if (showRequestTrace) void loadRequestTrace();
+		isBmsAdmin = currentAppUser()?.roles?.includes('PLATFORM_ADMIN') === true;
+		if (isBmsAdmin) void loadRequestTrace();
 	}
 	async function loadRequestTrace() {
 		requestTraceBusy = true;
@@ -204,7 +204,10 @@
 
 <section class="page">
 	<div class="page-head">
-		<div><h2>Serial & TCP</h2><p>Configure the Modbus connections used by this device.</p></div>
+		<div>
+			<h2>Serial & TCP</h2>
+			<p>{profile === 'bms' ? 'Configure the Modbus bridges that battery strings can select.' : 'Configure the Modbus connections used by this device.'}</p>
+		</div>
 		{#if profile === 'rts' || (profile === 'bms' && tab === 'tcp')}<button class="primary" type="button" onclick={openCreate}><Plus size={17} /> Add {tab === 'serial' ? 'serial port' : 'TCP bridge'}</button>{/if}
 	</div>
 
@@ -222,7 +225,7 @@
 		<section class="batch-settings" aria-label="Backend journal limits">
 			<div class="batch-settings-head"><div><h3>Backend journal limits</h3><p>Limits only the persistent <strong>maxiems-edge</strong> journal. Saving restarts its journal namespace without restarting the BMS backend.</p>{#if journalError}<p class="inline-error">{journalError}</p>{/if}</div><div class="batch-actions">{#if journalError}<button class="secondary" type="button" disabled={journalLoading} onclick={loadJournalLimits}>{journalLoading ? 'Loading…' : 'Retry'}</button>{/if}<button class="primary" type="button" disabled={journalSaving || journalLoading || !journalLoaded} onclick={applyJournalLimits}>{journalSaving ? 'Applying…' : journalLoading ? 'Loading…' : 'Apply journal limits'}</button></div></div>
 			<div class="batch-settings-grid journal-grid"><label>Maximum use (MiB)<input type="number" min="32" max="2048" step="1" bind:value={journalLimits.maximumUseMiB}/></label><label>Keep free (MiB)<input type="number" min="128" max="8192" step="1" bind:value={journalLimits.keepFreeMiB}/></label><label>Maximum file size (MiB)<input type="number" min="4" max="256" step="1" bind:value={journalLimits.maximumFileSizeMiB}/></label><label>Maximum files<input type="number" min="2" max="64" step="1" bind:value={journalLimits.maximumFiles}/></label><label>Retention (days)<input type="number" min="1" max="90" step="1" bind:value={journalLimits.retentionDays}/></label><label>Rate interval (seconds)<input type="number" min="1" max="300" step="1" bind:value={journalLimits.rateLimitIntervalSeconds}/></label><label>Rate burst (messages)<input type="number" min="100" max="100000" step="1" bind:value={journalLimits.rateLimitBurst}/></label></div>
-			{#if showRequestTrace}
+			{#if isBmsAdmin}
 				<div class="request-trace batch-settings-head">
 					<div>
 						<h4>Request logging</h4>

@@ -1,14 +1,24 @@
 <script lang="ts">
-    import { BellRing, CircleHelp, HardDrive, History, Mail, SlidersHorizontal, TableProperties } from '@lucide/svelte';
+    import { BellRing, Bug, CircleHelp, HardDrive, History, Mail, Settings, SlidersHorizontal, Workflow } from '@lucide/svelte';
+    import { untrack } from 'svelte';
     import GpioAlarmPanel from './GpioAlarmPanel.svelte';
     import AlarmMonitorPage from './AlarmMonitorPage.svelte';
     import EmailAlertsPage from './EmailAlertsPage.svelte';
     import AlarmTriggerConditions from './AlarmTriggerConditions.svelte';
+    import AlarmProcessorPanel from './AlarmProcessorPanel.svelte';
     import AlarmHistoryPage from './AlarmHistoryPage.svelte';
-    import MeasurementHistoryPage from './MeasurementHistoryPage.svelte';
+    import BmsIoAlarmMapping from './BmsIoAlarmMapping.svelte';
+    import BmsProtocolAlarmMapping from './BmsProtocolAlarmMapping.svelte';
 
-    let { initialStringKey = '', canConfigure = true }: { initialStringKey?: string; canConfigure?: boolean } = $props();
-    let activeTab = $state<'monitor' | 'conditions' | 'history' | 'measurements' | 'email' | 'gpio'>('monitor');
+    let { initialStringKey = '', initialTab = 'monitor', canConfigure = true, showAlarmMapping = false }: {
+        initialStringKey?: string;
+        initialTab?: 'monitor' | 'mapping';
+        canConfigure?: boolean;
+        showAlarmMapping?: boolean;
+    } = $props();
+    let activeTab = $state<'monitor' | 'mapping' | 'conditions' | 'processor' | 'history' | 'email' | 'gpio' | 'debug'>(
+        untrack(() => showAlarmMapping ? initialTab : 'monitor')
+    );
     let alarmGuide: HTMLDialogElement;
 
     const alarmGuideRows = [
@@ -31,11 +41,13 @@
 <section class="workspace">
     <nav class="tabs" aria-label="Alarm workspace">
         <button type="button" aria-pressed={activeTab === 'monitor'} class:active={activeTab === 'monitor'} onclick={() => activeTab = 'monitor'}><BellRing size={17} />Alarm Monitor</button>
+        {#if showAlarmMapping}<button type="button" aria-pressed={activeTab === 'mapping'} class:active={activeTab === 'mapping'} onclick={() => activeTab = 'mapping'}><Workflow size={17} />Alarm Mapping</button>{/if}
         {#if canConfigure}<button type="button" aria-pressed={activeTab === 'conditions'} class:active={activeTab === 'conditions'} onclick={() => activeTab = 'conditions'}><SlidersHorizontal size={17} />Trigger Conditions</button>{/if}
+        {#if canConfigure}<button type="button" aria-pressed={activeTab === 'processor'} class:active={activeTab === 'processor'} onclick={() => activeTab = 'processor'}><Settings size={17} />Alarm Processor</button>{/if}
         <button type="button" aria-pressed={activeTab === 'history'} class:active={activeTab === 'history'} onclick={() => activeTab = 'history'}><History size={17} />Alarm History</button>
-        <button type="button" aria-pressed={activeTab === 'measurements'} class:active={activeTab === 'measurements'} onclick={() => activeTab = 'measurements'}><TableProperties size={17} />Measurement History</button>
         {#if canConfigure}<button type="button" aria-pressed={activeTab === 'email'} class:active={activeTab === 'email'} onclick={() => activeTab = 'email'}><Mail size={17} />Email Alerts</button>{/if}
         {#if canConfigure}<button type="button" aria-pressed={activeTab === 'gpio'} class:active={activeTab === 'gpio'} onclick={() => activeTab = 'gpio'}><HardDrive size={17} />GPIO Alarm</button>{/if}
+        {#if canConfigure}<button type="button" aria-pressed={activeTab === 'debug'} class:active={activeTab === 'debug'} onclick={() => activeTab = 'debug'}><Bug size={17} />Debug</button>{/if}
         <button type="button" class="guide-button" onclick={() => alarmGuide.showModal()}><CircleHelp size={17} />Alarm guide</button>
     </nav>
     <dialog bind:this={alarmGuide} class="alarm-guide" aria-labelledby="alarm-guide-title">
@@ -52,12 +64,19 @@
     </dialog>
     {#if activeTab === 'monitor'}
         <AlarmMonitorPage {initialStringKey} />
-    {:else if activeTab === 'conditions'}
+    {:else if activeTab === 'mapping' && showAlarmMapping}
+        <div class="mapping-panels">
+            <BmsProtocolAlarmMapping {canConfigure} />
+            <BmsIoAlarmMapping {canConfigure} />
+        </div>
+    {:else if activeTab === 'conditions' && canConfigure}
         <AlarmTriggerConditions />
+    {:else if activeTab === 'processor' && canConfigure}
+        <AlarmProcessorPanel />
+    {:else if activeTab === 'debug' && canConfigure}
+        <AlarmProcessorPanel mode="debug" />
     {:else if activeTab === 'history'}
         <AlarmHistoryPage />
-    {:else if activeTab === 'measurements'}
-        <MeasurementHistoryPage />
     {:else if activeTab === 'gpio'}
         <GpioAlarmPanel />
     {:else}
@@ -68,6 +87,7 @@
 <style>
     .workspace{min-width:0}.tabs{display:flex;gap:4px;overflow-x:auto;margin-bottom:20px;padding:4px;border:1px solid #e1e7f0;border-radius:10px;background:#fff}.tabs button{display:inline-flex;flex-shrink:0;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:0 15px;border:0;border-radius:7px;color:#67758c;background:transparent;cursor:pointer;font:inherit;font-size:14px;white-space:nowrap}.tabs button.active{color:#1749ad;background:#edf3ff;font-weight:500}@media(max-width:480px){.tabs button{padding:0 10px}}
     .tabs .guide-button{margin-left:auto}
+    .mapping-panels{display:grid;gap:16px}
     .alarm-guide{width:min(640px,calc(100% - 32px));max-height:85vh;padding:24px;border:1px solid #e1e7f0;border-radius:12px;color:#263858;background:#fff;box-shadow:0 18px 44px #172e542c}
     .alarm-guide::backdrop{background:#172e5460}
     .alarm-guide header{display:flex;align-items:center;justify-content:space-between;gap:16px}
