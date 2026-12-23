@@ -35,6 +35,10 @@
 		ratedVoltageV: RatedStringVoltageV;
 	};
 	const STRING_ID_OPTIONS = Array.from({ length: 10 }, (_, index) => index + 1);
+	const NOMINAL_CELL_PRESETS = {
+		1.2: { ratedCapacity: 180, cutoffVoltage: 1.00, floatVoltage: 1.30, boostVoltage: 1.45 },
+		2: { ratedCapacity: 200, cutoffVoltage: 1.80, floatVoltage: 2.25, boostVoltage: 2.40 }
+	};
 	const chargeCurrentFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 6 });
 	const blankString = (): BatteryStringForm => ({
 		stringIndex: 0, name: '', cellQty: 0, cellBrand: '', cellModel: '', ratedCapacity: 0, cutoffVoltage: 0, floatVoltage: 2.3, boostVoltage: 2.45, floatVoltageToleranceV: 0.1, boostVoltageToleranceV: 0.1, serialPort: '',
@@ -103,6 +107,13 @@
 	}
 
 	function closeForm() { formOpen = false; portPickerOpen = false; }
+
+	function changeNominalCellVoltage(event: Event & { currentTarget: HTMLSelectElement }) {
+		const voltage = Number(event.currentTarget.value);
+		if (voltage !== 1.2 && voltage !== 2) return;
+		if (voltage === form.nominalCellVoltageV) return;
+		Object.assign(form, { nominalCellVoltageV: voltage, ...NOMINAL_CELL_PRESETS[voltage] });
+	}
 
 	async function reloadForm() {
 		if (editingId === null || saving || reloading) return;
@@ -211,7 +222,7 @@
 			<form onsubmit={(event) => { event.preventDefault(); save(); }}>
 				<div class="form-body">
 					<section><h3>String details</h3><div class="form-grid"><label>String ID<select aria-label="String ID" bind:value={form.stringIndex} disabled={editingId !== null}><option value={0} disabled>Select a String ID (1–10)</option>{#if editingId !== null && !STRING_ID_OPTIONS.includes(Number(form.stringIndex))}<option value={form.stringIndex}>{form.stringIndex}</option>{/if}{#each STRING_ID_OPTIONS as candidate}<option value={candidate} disabled={editingId === null && strings.some((item) => item.stringIndex === candidate)}>{candidate}</option>{/each}</select><small class="field-hint">IDs already in use are disabled. A deleted ID becomes available again.</small></label><label>R_NEW (µΩ)<input type="number" min="0" bind:value={form.rNew} /></label><label>Cell quantity (1–{MAX_STRING_CELLS})<input type="number" min="1" max={MAX_STRING_CELLS} step="1" bind:value={form.cellQty} required /></label>
-						<label>Nominal cell voltage (V)<select bind:value={form.nominalCellVoltageV} required>
+						<label>Nominal cell voltage (V)<select value={form.nominalCellVoltageV} onchange={changeNominalCellVoltage} required>
 							<option value="" disabled>Select cell voltage</option>
 							<option value={1.2}>1.2 V</option>
 							<option value={2}>2 V</option>
@@ -225,7 +236,7 @@
 							{#if form.ratedCapacity > 0}
 								<small class="field-hint">Charge current limit (0.1C): {chargeCurrentFormat.format(form.ratedCapacity / 10)} A</small>
 							{/if}
-						</label><label>Cutoff voltage (V)<input type="number" min="0" step="0.01" bind:value={form.cutoffVoltage} /></label><fieldset class="voltage-editor"><legend>Float · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.floatVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.floatVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.floatVoltage), Number(form.floatVoltageToleranceV))}</output></fieldset><fieldset class="voltage-editor"><legend>Boost · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.boostVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.boostVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.boostVoltage), Number(form.boostVoltageToleranceV))}</output></fieldset><label>Current offset (A)<input type="number" min="-3276.7" max="3276.7" step="0.1" bind:value={form.tcCurrentOffsetA} /><small class="field-hint">Added to the TC current for this string.</small></label><label>SoC restart checkpoint<select bind:value={form.socCheckpointPolicy}><option value="DISABLED">Disabled</option><option value="PERSIST_DATABASE">Persist in PostgreSQL</option></select><small class="field-hint">Writes asynchronously; invalid or stale checkpoints are ignored.</small></label><label class="port-field">Modbus bridge<div class="port-select"><button type="button" class:open={portPickerOpen} aria-haspopup="listbox" aria-expanded={portPickerOpen} onclick={() => portPickerOpen = !portPickerOpen}><span>{portLabel(form.serialPort).replace('Not assigned','Select a bridge')}</span><ChevronDown size={17} /></button>{#if portPickerOpen}<div class="port-options" role="listbox" aria-label="Modbus bridge">{#each bridgeOptions as bridge}<button type="button" class:selected={form.serialPort === bridge.id} disabled={!bridge.available && form.serialPort !== bridge.id} title={bridge.reason} role="option" aria-selected={form.serialPort === bridge.id} onclick={() => { if(!bridge.available && form.serialPort !== bridge.id)return; form.serialPort = bridge.id; portPickerOpen = false; }}>{bridge.alias} · {bridge.detail}{bridge.reason?` · ${bridge.reason}`:''}</button>{/each}{#if !bridgeOptions.length}<span class="no-options">No configured Modbus bridges</span>{/if}</div>{/if}</div></label></div></section>
+						</label><label>Cutoff voltage (V/cell)<input type="number" min="0" step="0.01" bind:value={form.cutoffVoltage} /></label><fieldset class="voltage-editor"><legend>Float · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.floatVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.floatVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.floatVoltage), Number(form.floatVoltageToleranceV))}</output></fieldset><fieldset class="voltage-editor"><legend>Boost · V/cell @ 25 °C</legend><div><label>Center<input type="number" min="0" step="any" bind:value={form.boostVoltage} /></label><label>Tolerance ±<input type="number" min="0" step="any" bind:value={form.boostVoltageToleranceV} /></label></div><output aria-live="polite">{voltageRangeText(Number(form.boostVoltage), Number(form.boostVoltageToleranceV))}</output></fieldset><label>Current offset (A)<input type="number" min="-3276.7" max="3276.7" step="0.1" bind:value={form.tcCurrentOffsetA} /><small class="field-hint">Added to the TC current for this string.</small></label><label>SoC restart checkpoint<select bind:value={form.socCheckpointPolicy}><option value="DISABLED">Disabled</option><option value="PERSIST_DATABASE">Persist in PostgreSQL</option></select><small class="field-hint">Writes asynchronously; invalid or stale checkpoints are ignored.</small></label><label class="port-field">Modbus bridge<div class="port-select"><button type="button" class:open={portPickerOpen} aria-haspopup="listbox" aria-expanded={portPickerOpen} onclick={() => portPickerOpen = !portPickerOpen}><span>{portLabel(form.serialPort).replace('Not assigned','Select a bridge')}</span><ChevronDown size={17} /></button>{#if portPickerOpen}<div class="port-options" role="listbox" aria-label="Modbus bridge">{#each bridgeOptions as bridge}<button type="button" class:selected={form.serialPort === bridge.id} disabled={!bridge.available && form.serialPort !== bridge.id} title={bridge.reason} role="option" aria-selected={form.serialPort === bridge.id} onclick={() => { if(!bridge.available && form.serialPort !== bridge.id)return; form.serialPort = bridge.id; portPickerOpen = false; }}>{bridge.alias} · {bridge.detail}{bridge.reason?` · ${bridge.reason}`:''}</button>{/each}{#if !bridgeOptions.length}<span class="no-options">No configured Modbus bridges</span>{/if}</div>{/if}</div></label></div></section>
 					{#if formError}<p class="form-error" role="alert">{formError}</p>{/if}
 					{#if canReloadForm}<button class="secondary-button" type="button" onclick={reloadForm} disabled={saving || reloading}>{reloading ? 'Reloading…' : 'Reload saved configuration'}</button>{/if}
 				</div>

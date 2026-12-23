@@ -19,19 +19,21 @@
 		if(!chart){chart=echarts.init(chartElement,undefined,{renderer:'canvas'});observer=new ResizeObserver(()=>chart?.resize());observer.observe(chartElement)}
 		const current=definition;
 		const interval=Math.max(0,Math.ceil(cells.length/10)-1);
+		const fontFamily = getComputedStyle(chartElement).fontFamily;
 		chart.setOption({
 			animationDuration:260,
+			textStyle: { fontFamily },
 			grid:{left:54,right:56,top:46,bottom:36},
-			tooltip:{trigger:'axis',backgroundColor:'rgba(31,47,73,.94)',borderWidth:0,textStyle:{color:'#fff',fontSize:13},padding:[9,11]},
+			tooltip:{trigger:'axis',backgroundColor:'rgba(31,47,73,.94)',borderWidth:0,textStyle:{color:'#fff',fontFamily,fontSize:13},padding:[9,11]},
 			legend:{top:8,right:8,icon:'circle',itemWidth:9,itemHeight:9,itemGap:15,textStyle:{color:'#455872',fontSize:13}},
 			xAxis:{type:'category',data:cells.map(cell=>cell.id),axisTick:{show:false},axisLine:{lineStyle:{color:'#dce3ed'}},axisLabel:{color:'#52637a',fontSize:13,interval},boundaryGap:true},
 			yAxis:[
-				{type:'value',scale:true,axisLabel:{color:'#52637a',fontSize:13},splitLine:{lineStyle:{color:'#edf1f5'}},axisLine:{show:false}},
-				{type:'value',scale:true,axisLabel:{color:'#735f43',fontSize:13},splitLine:{show:false},axisLine:{show:false}}
+				{type:'value',scale:mode==='soc',boundaryGap:[mode==='soc'?'8%':'0%','8%'],axisLabel:{color:'#52637a',fontSize:13},splitLine:{lineStyle:{color:'#edf1f5'}},axisLine:{show:false}},
+				{type:'value',scale:true,boundaryGap:['8%','8%'],axisLabel:{color:'#735f43',fontSize:13},splitLine:{show:false},axisLine:{show:false}}
 			],
 			series:[
-				{name:current.leftName,type:'bar',yAxisIndex:0,data:current.left,barMaxWidth:8,itemStyle:{color:current.leftColor,borderRadius:[2,2,0,0]}},
-				{name:current.rightName,type:'line',yAxisIndex:1,data:current.right,showSymbol:false,connectNulls:false,lineStyle:{color:current.rightColor,width:1.5},itemStyle:{color:current.rightColor}}
+				{name:current.leftName,type:'bar',yAxisIndex:0,data:current.left,barMaxWidth:8,barMinHeight:3,itemStyle:{color:current.leftColor}},
+				{name:current.rightName,type:'line',yAxisIndex:1,data:current.right,symbol:'diamond',symbolSize:4,showAllSymbol:true,clip:false,connectNulls:false,lineStyle:{color:current.rightColor,width:1.5},itemStyle:{color:current.rightColor}}
 			]
 		},{notMerge:true});
 	}

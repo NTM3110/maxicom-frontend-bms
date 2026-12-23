@@ -138,6 +138,24 @@ test('zero deletion counts are a valid confirmed no-op', async () => {
     assert.equal(value.deletedEmailCount, 0);
 });
 
+test('live telemetry preserves available dashboard measurements and hides stale or missing values', async () => {
+    const fields = ['batteryPowerW', 'remainingDischargeHours', 'averageCellSohPct', 'minimumCellSohPct'];
+    for (const [stringData, snapshotStale, expected] of [
+        [{ batteryPowerW: -362, remainingDischargeHours: 0,
+            averageCellSohPct: 91.5, minimumCellSohPct: 84.2 }, false, [-362, 0, 91.5, 84.2]],
+        [{}, false, [null, null, null, null]],
+        [{ batteryPowerW: -362, remainingDischargeHours: 2.75,
+            averageCellSohPct: 91.5, minimumCellSohPct: 84.2 }, true, [null, null, null, null]]
+    ]) {
+        const f = fixture();
+        const result = f.api.getBmsStringTelemetry(1);
+        await new Promise(resolve => setImmediate(resolve));
+        f.respond(f.requests[0], { stringData, calculationStatus: { snapshotStale } });
+        const { summary } = await result;
+        assert.deepEqual(fields.map(field => summary[field]), expected);
+    }
+});
+
 test('old view-reset payloads and invalid deletion counts cannot masquerade as successful physical deletion', async () => {
     for (const response of [{}, { clearedCount: 25, cutoffAt: '2026-11-18T06:00:00Z' },
         { deletedCount: 25 }, { deletedCount: -1, deletedTransitionCount: 0, deletedEmailCount: 0 },
